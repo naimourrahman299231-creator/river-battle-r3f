@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
+  CONTROL_MODES,
+  SHORE_X0,
   riverCenterX,
   riverHalfWidth,
   sampleWaterHeight,
@@ -59,18 +61,13 @@ function createWoodenHullGeometry() {
 }
 
 export default function Boat({ simRef, damageBoat, syncHud }) {
-  const { camera } = useThree();
   const boatRef = useRef();
   const rudderRef = useRef();
+  const helmWheelRef = useRef();
   const turretRef = useRef();
   const sailRef = useRef();
   const flagRef = useRef();
   const lanternRef = useRef();
-
-  const camPosSmooth = useMemo(() => new THREE.Vector3(riverCenterX(0), 6, 15), []);
-  const camLookSmooth = useMemo(() => new THREE.Vector3(riverCenterX(0), 2, -16), []);
-  const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
-  const desiredLookAt = useMemo(() => new THREE.Vector3(), []);
 
   const assets = useMemo(() => {
     const wood = createWoodTextures();
@@ -189,59 +186,71 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
     const forwardZ = -Math.cos(b.yaw);
 
     if (!stats.isDying && !stats.isGameOver && boatRef.current) {
+      const isSailing = sim.controlMode === CONTROL_MODES.SAILING;
       let steerInput = 0;
-      if (keys.KeyA || keys.ArrowLeft) steerInput += 1;
-      if (keys.KeyD || keys.ArrowRight) steerInput -= 1;
+      let targetSpeed = 0;
 
-      const boostHeld = keys.Space || keys.ShiftLeft || keys.ShiftRight;
-      let targetSpeed = 0.22;
-      if (keys.KeyW || keys.ArrowUp) targetSpeed = 0.44;
-      if (keys.KeyS || keys.ArrowDown) targetSpeed = -0.09;
+      if (isSailing) {
+        if (keys.KeyA || keys.ArrowLeft) steerInput += 1;
+        if (keys.KeyD || keys.ArrowRight) steerInput -= 1;
 
-      if (boostHeld && b.windEnergy > 0.05) {
-        targetSpeed = 0.68;
-        b.windEnergy = Math.max(0, b.windEnergy - dt * 0.34);
+        const boostHeld = keys.Space || keys.ShiftLeft || keys.ShiftRight;
+        targetSpeed = 0.22;
+        if (keys.KeyW || keys.ArrowUp) targetSpeed = 0.44;
+        if (keys.KeyS || keys.ArrowDown) targetSpeed = -0.09;
+
+        if (boostHeld && b.windEnergy > 0.05) {
+          targetSpeed = 0.68;
+          b.windEnergy = Math.max(0, b.windEnergy - dt * 0.34);
+        } else {
+          b.windEnergy = Math.min(1.0, b.windEnergy + dt * 0.16);
+        }
       } else {
         b.windEnergy = Math.min(1.0, b.windEnergy + dt * 0.16);
       }
 
       b.speed += (targetSpeed - b.speed) * (1 - Math.exp(-dt * 4.5));
+      if (!isSailing && Math.abs(b.speed) < 0.002) b.speed = 0;
       b.steerVel += (steerInput * 1.4 - b.steerVel) * (1 - Math.exp(-dt * 7.5));
       b.yaw += b.steerVel * dt * (0.55 + Math.abs(b.speed) * 1.2);
 
       const step = b.speed * dt * 60;
       b.x += -Math.sin(b.yaw) * step;
       b.z += -Math.cos(b.yaw) * step;
-      if (step > 0) {
+      if (isSailing && step > 0) {
         stats.distance += step * 0.65;
         stats.score += step * 0.15;
       }
 
-      // Riverbank gentle bounce
-      const rCenter = riverCenterX(b.z);
-      const rHalf = riverHalfWidth(b.z) - 2.1;
-      const offset = b.x - rCenter;
-      if (Math.abs(offset) > rHalf) {
-        const sign = Math.sign(offset);
-        b.x = rCenter + sign * rHalf;
-        b.yaw += sign * 0.05;
-        b.speed *= 0.94;
+      // Riverbank gentle bounce (only while actively sailing/moving)
+      if (isSailing || Math.abs(b.speed) > 0.01) {
+        const rCenter = riverCenterX(b.z);
+        const rHalf = riverHalfWidth(b.z) - 2.1;
+        const offset = b.x - rCenter;
+        if (Math.abs(offset) > rHalf) {
+          const sign = Math.sign(offset);
+          b.x = rCenter + sign * rHalf;
+          b.yaw += sign * 0.05;
+          b.speed *= 0.94;
+        }
       }
 
       // Boulder collisions
-      for (let i = 0; i < sim.activeRocks.length; i++) {
-        const rk = sim.activeRocks[i];
-        const dx = b.x - rk.x;
-        const dz = b.z - rk.z;
-        const distSq = dx * dx + dz * dz;
-        const minDist = rk.radius + 1.25;
-        if (distSq < minDist * minDist && distSq > 0.001) {
-          const dist = Math.sqrt(distSq);
-          b.x += (dx / dist) * (minDist - dist + 0.35);
-          b.z += (dz / dist) * (minDist - dist + 0.35);
-          b.speed *= 0.45;
-          sim.spawnRipple(b.x, b.z, 1.5);
-          damageBoat(18, 'Boulder Impact');
+      if (isSailing) {
+        for (let i = 0; i < sim.activeRocks.length; i++) {
+          const rk = sim.activeRocks[i];
+          const dx = b.x - rk.x;
+          const dz = b.z - rk.z;
+          const distSq = dx * dx + dz * dz;
+          const minDist = rk.radius + 1.25;
+          if (distSq < minDist * minDist && distSq > 0.001) {
+            const dist = Math.sqrt(distSq);
+            b.x += (dx / dist) * (minDist - dist + 0.35);
+            b.z += (dz / dist) * (minDist - dist + 0.35);
+            b.speed *= 0.45;
+            sim.spawnRipple(b.x, b.z, 1.5);
+            damageBoat(18, 'Boulder Impact');
+          }
         }
       }
 
@@ -254,6 +263,7 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
       boatRef.current.rotation.x = Math.atan2(hBow - hStern, 4.4) - b.speed * 0.06;
       boatRef.current.rotation.z = -b.steerVel * 0.13 + Math.sin(t * 2.1) * 0.03;
       if (rudderRef.current) rudderRef.current.rotation.y = -b.steerVel * 0.45;
+      if (helmWheelRef.current) helmWheelRef.current.rotation.z = b.steerVel * 1.1;
     } else if (stats.isDying && boatRef.current) {
       stats.deathTimer -= dt;
       boatRef.current.position.y -= dt * 1.45;
@@ -344,11 +354,12 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
       sim.spawnRipple(b.x - forwardX * 2.1, b.z - forwardZ * 2.1, 0.55 + Math.abs(b.speed) * 0.9);
     }
 
-    // Bow & Stern Spray Particles
+    // Bow & Stern Spray Particles (only while moving)
     const spAttr = assets.sprayGeo.attributes.position;
+    const isMoving = Math.abs(b.speed) > 0.04;
     for (let i = 0; i < SPRAY_COUNT; i++) {
       assets.sprayLife[i] -= dt * (1.25 + Math.abs(b.speed));
-      if (assets.sprayLife[i] <= 0 && !stats.isDying && !stats.isGameOver) {
+      if (assets.sprayLife[i] <= 0 && isMoving && !stats.isDying && !stats.isGameOver) {
         assets.sprayLife[i] = 0.6 + Math.random() * 0.5;
         const atBow = Math.random() < 0.45;
         const side = (Math.random() > 0.5 ? 1 : -1) * (atBow ? 0.55 : 0.85);
@@ -373,54 +384,17 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
     }
     spAttr.needsUpdate = true;
 
-    // Camera Modes & Screen Shake
-    if (!sim.isDragging && sim.camMode === 0) sim.orbitYaw *= Math.exp(-dt * 1.6);
-
-    if (sim.camMode === 0) {
-      const totalYaw = b.yaw + 0.18 + sim.orbitYaw;
-      const dist = sim.orbitZoom + 2.5;
-      const height = 2.6 + Math.sin(sim.orbitPitch) * dist * 0.36;
-      desiredCamPos.set(b.x + Math.sin(totalYaw) * dist, Math.max(1.8, height), b.z + Math.cos(totalYaw) * dist);
-      desiredLookAt.set(b.x + forwardX * 18.0, 2.4, b.z + forwardZ * 18.0);
-      camera.fov = THREE.MathUtils.lerp(camera.fov, 58 + Math.max(0, b.speed) * 16, 0.08);
-    } else if (sim.camMode === 1) {
-      const dist = sim.orbitZoom + 1.5;
-      desiredCamPos.set(
-        b.x - forwardX * dist + Math.cos(b.yaw) * 3.8,
-        4.4,
-        b.z - forwardZ * dist - Math.sin(b.yaw) * 3.8
-      );
-      if (lockedDragon && boatRef.current) {
-        desiredLookAt.copy(lockedDragon.group.position).lerp(boatRef.current.position, 0.32);
-      } else {
-        desiredLookAt.set(b.x + forwardX * 26, 6.0, b.z + forwardZ * 26);
-      }
-      camera.fov = THREE.MathUtils.lerp(camera.fov, 54, 0.08);
-    } else {
-      const boatY = boatRef.current ? boatRef.current.position.y : 0.1;
-      desiredCamPos.set(b.x - forwardX * 0.85, boatY + 2.0, b.z - forwardZ * 0.85);
-      desiredLookAt.set(b.x + forwardX * 24, boatY + 3.0, b.z + forwardZ * 24);
-      camera.fov = THREE.MathUtils.lerp(camera.fov, 68, 0.08);
-    }
-
-    camera.updateProjectionMatrix();
-    const camSmooth = sim.camMode === 2 ? 0.34 : 1 - Math.exp(-dt * 6.8);
-    camPosSmooth.lerp(desiredCamPos, camSmooth);
-    camLookSmooth.lerp(desiredLookAt, camSmooth);
-
-    const shakeX = (Math.random() - 0.5) * stats.shakeIntensity * 0.9;
-    const shakeY = (Math.random() - 0.5) * stats.shakeIntensity * 0.9;
-    camera.position.set(camPosSmooth.x + shakeX, camPosSmooth.y + shakeY, camPosSmooth.z);
-    camera.lookAt(camLookSmooth);
-
     // Ambient River Audio
-    const spdNorm = THREE.MathUtils.clamp(Math.abs(b.speed) / 0.68, 0.1, 1.0);
+    const spdNorm =
+      sim.controlMode === CONTROL_MODES.SAILING
+        ? THREE.MathUtils.clamp(Math.abs(b.speed) / 0.68, 0.12, 1.0)
+        : 0.08;
     soundEngine.updateWater(spdNorm);
   });
 
   return (
     <>
-      <group ref={boatRef} position={[riverCenterX(0), 0.1, 0]}>
+      <group ref={boatRef} position={[SHORE_X0 - 2.6, 0.1, 0]}>
         <mesh geometry={assets.hullGeo} material={assets.hullMat} castShadow receiveShadow />
         <mesh position={[0, 0.25, 0.55]} material={assets.hullMat} receiveShadow>
           <boxGeometry args={[1.36, 0.12, 3.25]} />
@@ -443,6 +417,26 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
           <mesh position={[0, 0.48, -0.35]} rotation={[Math.PI / 2, 0, 0]} material={assets.brassMat}>
             <cylinderGeometry args={[0.04, 0.05, 1.15, 8]} />
           </mesh>
+        </group>
+
+        {/* Ship's Helm Pedestal & Steering Wheel */}
+        <group position={[0, 0.31, 1.92]}>
+          <mesh position={[0, 0.36, 0]} material={assets.darkOakMat} castShadow>
+            <cylinderGeometry args={[0.08, 0.12, 0.72, 8]} />
+          </mesh>
+          <group ref={helmWheelRef} position={[0, 0.72, 0.08]}>
+            <mesh material={assets.darkOakMat}>
+              <torusGeometry args={[0.26, 0.032, 8, 16]} />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]} material={assets.brassMat}>
+              <cylinderGeometry args={[0.05, 0.05, 0.08, 8]} />
+            </mesh>
+            {[0, 1, 2, 3].map((s) => (
+              <mesh key={s} rotation={[0, 0, (s * Math.PI) / 4]} material={assets.brassMat}>
+                <cylinderGeometry args={[0.015, 0.015, 0.56, 6]} />
+              </mesh>
+            ))}
+          </group>
         </group>
 
         {/* Twin Bow-Mounted Homing Missile Launcher */}

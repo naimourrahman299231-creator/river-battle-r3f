@@ -185,6 +185,60 @@ body,
   z-index: 15;
 }
 
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.mode-badge.on_foot {
+  background: rgba(16, 185, 129, 0.26);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.mode-badge.driving_bike {
+  background: rgba(249, 115, 22, 0.28);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.55);
+}
+
+.mode-badge.sailing {
+  background: rgba(14, 165, 233, 0.28);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.interact-prompt {
+  position: absolute;
+  bottom: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #fef9c3;
+  border-color: rgba(250, 204, 21, 0.55);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 18px rgba(250, 204, 21, 0.22);
+  pointer-events: none;
+  z-index: 14;
+  animation: promptPulse 1.6s infinite ease-in-out;
+}
+
+@keyframes promptPulse {
+  0%, 100% { transform: translateX(-50%) scale(1); }
+  50% { transform: translateX(-50%) scale(1.03); }
+}
+
 .lock-reticle {
   position: absolute;
   width: 54px;

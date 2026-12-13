@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
+  DOCK_HALF_W,
+  DOCK_MAX_X,
+  DOCK_MIN_X,
+  DOCK_Y,
+  DOCK_Z,
   TOD_PRESETS,
+  getActiveTarget,
   mulberry32,
   riverCenterX,
   riverHalfWidth,
@@ -14,6 +20,7 @@ import {
   createSoftParticleTexture,
   createStoneTexture,
   createTerrainTextures,
+  createWoodTextures,
 } from '../utils/textures.js';
 import { soundEngine } from '../utils/audio.js';
 
@@ -97,6 +104,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
 
   const resources = useMemo(() => {
     const terrainTex = createTerrainTextures();
+    const woodTex = createWoodTextures();
     const barkTex = createBarkTexture();
     const stoneTex = createStoneTexture();
     const foliageTex = createFoliageTexture();
@@ -480,6 +488,24 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       depthWrite: false,
     });
 
+    const dockWoodMat = new THREE.MeshStandardMaterial({
+      map: woodTex.map,
+      bumpMap: woodTex.bump,
+      bumpScale: 0.06,
+      roughness: 0.62,
+      color: 0xb88456,
+    });
+    const dockPostMat = new THREE.MeshStandardMaterial({
+      map: woodTex.map,
+      color: 0x6b3e21,
+      roughness: 0.78,
+    });
+    const dockBrassMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+
     return {
       currentAtmo,
       rippleUniformData,
@@ -506,6 +532,9 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       moteGeo,
       moteMat,
       moteSeeds,
+      dockWoodMat,
+      dockPostMat,
+      dockBrassMat,
     };
   }, []);
 
@@ -594,7 +623,10 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const side = rand() > 0.5 ? 1 : -1;
       const wz = zStart - rand() * CHUNK_LEN;
       const hw = riverHalfWidth(wz);
-      const distFromBank = 3.4 + Math.pow(rand(), 0.72) * 105.0;
+      let distFromBank = 3.4 + Math.pow(rand(), 0.72) * 105.0;
+      if (side === 1 && Math.abs(wz) < 14 && distFromBank < 11.5) {
+        distFromBank = 11.5 + rand() * 85.0;
+      }
       const wx = riverCenterX(wz) + side * (hw + distFromBank);
       const wy = terrainHeight(wx, wz) - 0.15;
       const scale = 0.85 + rand() * 1.15;
@@ -626,7 +658,11 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const side = rand() > 0.5 ? 1 : -1;
       const wz = zStart - rand() * CHUNK_LEN;
       const hw = riverHalfWidth(wz);
-      const wx = riverCenterX(wz) + side * (hw - 0.3 + rand() * 8.5);
+      let bankOff = -0.3 + rand() * 8.5;
+      if (side === 1 && Math.abs(wz) < 10 && bankOff < 6.5) {
+        bankOff = 6.5 + rand() * 6.0;
+      }
+      const wx = riverCenterX(wz) + side * (hw + bankOff);
       const wy = Math.max(-0.2, terrainHeight(wx, wz) - 0.1);
       const s = 0.75 + rand() * 0.85;
       dummy.position.set(wx, wy, wz);
@@ -669,7 +705,11 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
         });
       } else {
         const side = rand() > 0.5 ? 1 : -1;
-        wx = cx + side * (hw + 0.5 + rand() * 18.0);
+        let bankR = 0.5 + rand() * 18.0;
+        if (side === 1 && Math.abs(wz) < 12 && bankR < 9.5) {
+          bankR = 9.5 + rand() * 14.0;
+        }
+        wx = cx + side * (hw + bankR);
         wy = terrainHeight(wx, wz) - 0.25;
         sx = 0.8 + rand() * 1.4;
         sy = 0.55 + rand() * 0.9;
@@ -796,15 +836,17 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       hemiLightRef.current.groundColor.copy(atmo.hemiGround);
       hemiLightRef.current.intensity = atmo.hemiIntensity;
     }
+    const activeTarget = getActiveTarget(sim);
+
     if (sunLightRef.current) {
       sunLightRef.current.color.copy(atmo.sunColor);
       sunLightRef.current.intensity = atmo.sunIntensity;
       sunLightRef.current.position.set(
-        sim.boat.x + atmo.sunDir.x * 110,
+        activeTarget.x + atmo.sunDir.x * 110,
         atmo.sunDir.y * 110,
-        sim.boat.z + atmo.sunDir.z * 110
+        activeTarget.z + atmo.sunDir.z * 110
       );
-      sunLightRef.current.target.position.set(sim.boat.x, 0, sim.boat.z - 18);
+      sunLightRef.current.target.position.set(activeTarget.x, 0, activeTarget.z - 12);
       sunLightRef.current.target.updateMatrixWorld();
     }
 
@@ -820,28 +862,43 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     resources.windUniforms.uTime.value = t;
     resources.moteMat.opacity = atmo.fireflyAlpha;
 
-    if (skyDomeRef.current) skyDomeRef.current.position.set(sim.boat.x, 0, sim.boat.z);
+    if (skyDomeRef.current) skyDomeRef.current.position.set(activeTarget.x, 0, activeTarget.z);
     if (waterMeshRef.current) {
       const gx = WATER_W / WATER_SEG_X;
       const gz = WATER_L / WATER_SEG_Z;
-      waterMeshRef.current.position.x = Math.round(sim.boat.x / gx) * gx;
-      waterMeshRef.current.position.z = Math.round((sim.boat.z - 120) / gz) * gz;
+      waterMeshRef.current.position.x = Math.round(activeTarget.x / gx) * gx;
+      waterMeshRef.current.position.z = Math.round((activeTarget.z - 60) / gz) * gz;
     }
 
-    // Stream chunks forward
-    const boatChunkIdx = Math.floor(-sim.boat.z / CHUNK_LEN);
+    // Stream chunks bidirectionally around active target
+    const activeChunkIdx = Math.floor(-activeTarget.z / CHUNK_LEN);
+    const minChunk = activeChunkIdx - 2;
+    const maxChunk = minChunk + CHUNK_COUNT - 1;
+    const present = new Set();
+    const stale = [];
     for (let i = 0; i < worldState.chunks.length; i++) {
-      if (worldState.chunks[i].chunkIdx < boatChunkIdx - 1) {
-        worldState.frontChunkIdx++;
-        populateChunk(worldState.chunks[i], worldState.frontChunkIdx);
+      const c = worldState.chunks[i];
+      if (c.chunkIdx >= minChunk && c.chunkIdx <= maxChunk) {
+        present.add(c.chunkIdx);
+      } else {
+        stale.push(c);
       }
+    }
+    if (stale.length > 0) {
+      let sIdx = 0;
+      for (let idx = minChunk; idx <= maxChunk && sIdx < stale.length; idx++) {
+        if (!present.has(idx)) {
+          populateChunk(stale[sIdx++], idx);
+        }
+      }
+      worldState.frontChunkIdx = maxChunk;
     }
 
     // Fireflies / sun motes
     const mAttr = resources.moteGeo.attributes.position;
     for (let i = 0; i < MOTE_COUNT; i++) {
       const ms = resources.moteSeeds[i];
-      const mz = sim.boat.z + ms.dz;
+      const mz = activeTarget.z + ms.dz;
       mAttr.setXYZ(
         i,
         riverCenterX(mz) + ms.dx + Math.sin(t * 0.7 + ms.phase) * 1.8,
@@ -857,8 +914,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       o.group.position.y = o.baseY + Math.sin(t * 2.8 + o.phase) * 0.32;
       o.group.rotation.y += dt * 1.8;
       o.halo.rotation.x += dt * 2.2;
-      const dx = o.group.position.x - sim.boat.x;
-      const dz = o.group.position.z - sim.boat.z;
+      const dx = o.group.position.x - activeTarget.x;
+      const dz = o.group.position.z - activeTarget.z;
       if (!sim.stats.isDying && !sim.stats.isGameOver && dx * dx + dz * dz < 9.5) {
         sim.stats.orbs += 1;
         sim.stats.hp = Math.min(sim.stats.maxHp, sim.stats.hp + 20);
@@ -911,6 +968,71 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       </mesh>
       <mesh ref={waterMeshRef} geometry={resources.waterGeo} material={resources.waterMat} />
       <points geometry={resources.moteGeo} material={resources.moteMat} frustumCulled={false} />
+
+      {/* Wooden Mooring Dock on Right Riverbank (z = 0) */}
+      <group position={[(DOCK_MIN_X + DOCK_MAX_X) * 0.5, 0, DOCK_Z]}>
+        {/* Main planked deck */}
+        {Array.from({ length: 10 }).map((_, idx) => {
+          const width = DOCK_MAX_X - DOCK_MIN_X;
+          const pz = -DOCK_HALF_W + 0.2 + idx * ((DOCK_HALF_W * 2 - 0.4) / 9);
+          return (
+            <mesh
+              key={idx}
+              position={[0, DOCK_Y - 0.06, pz]}
+              material={resources.dockWoodMat}
+              castShadow
+              receiveShadow
+            >
+              <boxGeometry args={[width, 0.12, 0.36]} />
+            </mesh>
+          );
+        })}
+        {/* Stringers underneath */}
+        {[-1.5, 0, 1.5].map((sz, idx) => (
+          <mesh
+            key={`str-${idx}`}
+            position={[0, DOCK_Y - 0.18, sz]}
+            material={resources.dockPostMat}
+            castShadow
+          >
+            <boxGeometry args={[DOCK_MAX_X - DOCK_MIN_X - 0.1, 0.14, 0.16]} />
+          </mesh>
+        ))}
+        {/* Pilings & Mooring Bollards */}
+        {[
+          [-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, -DOCK_HALF_W + 0.22],
+          [-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, DOCK_HALF_W - 0.22],
+          [0, -DOCK_HALF_W + 0.22],
+          [0, DOCK_HALF_W - 0.22],
+          [(DOCK_MAX_X - DOCK_MIN_X) * 0.42, -DOCK_HALF_W + 0.22],
+          [(DOCK_MAX_X - DOCK_MIN_X) * 0.42, DOCK_HALF_W - 0.22],
+        ].map(([px, pz], idx) => (
+          <group key={`pil-${idx}`} position={[px, 0, pz]}>
+            <mesh position={[0, -0.1, 0]} material={resources.dockPostMat} castShadow>
+              <cylinderGeometry args={[0.13, 0.15, 2.5, 8]} />
+            </mesh>
+            {idx < 2 && (
+              <mesh position={[0, DOCK_Y + 0.45, 0]} material={resources.dockBrassMat}>
+                <cylinderGeometry args={[0.15, 0.13, 0.08, 8]} />
+              </mesh>
+            )}
+          </group>
+        ))}
+        {/* Dock Lantern Post */}
+        <group position={[-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, DOCK_Y, -DOCK_HALF_W + 0.22]}>
+          <mesh position={[0, 1.3, 0]} material={resources.dockPostMat} castShadow>
+            <cylinderGeometry args={[0.05, 0.07, 1.8, 8]} />
+          </mesh>
+          <mesh position={[0, 2.22, 0]}>
+            <cylinderGeometry args={[0.12, 0.1, 0.22, 8]} />
+            <meshBasicMaterial color={0xffe082} />
+          </mesh>
+          <mesh position={[0, 2.36, 0]} material={resources.dockBrassMat}>
+            <coneGeometry args={[0.17, 0.14, 8]} />
+          </mesh>
+          <pointLight position={[0, 2.2, 0]} color={0xffb84d} intensity={1.1} distance={18} decay={1.8} />
+        </group>
+      </group>
     </group>
   );
 }

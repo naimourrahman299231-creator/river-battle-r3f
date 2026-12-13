@@ -47,6 +47,24 @@ class SoundEngine {
     this.ctx = ctx;
     this.waterFilter = filter;
     this.waterGain = gain;
+
+    // Subtle dirt-bike engine oscillator (muted until riding)
+    const engOsc = ctx.createOscillator();
+    engOsc.type = 'sawtooth';
+    engOsc.frequency.value = 55;
+    const engFilter = ctx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 260;
+    const engGain = ctx.createGain();
+    engGain.gain.value = 0.0;
+    engOsc.connect(engFilter);
+    engFilter.connect(engGain);
+    engGain.connect(ctx.destination);
+    engOsc.start();
+
+    this.engineOsc = engOsc;
+    this.engineFilter = engFilter;
+    this.engineGain = engGain;
   }
 
   toggle(forceOn) {
@@ -54,10 +72,29 @@ class SoundEngine {
     if (!this.ctx) return false;
     if (this.ctx.state === 'suspended') this.ctx.resume();
     this.enabled = forceOn !== undefined ? forceOn : !this.enabled;
-    if (!this.enabled && this.waterGain) {
-      this.waterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+    if (!this.enabled) {
+      if (this.waterGain) {
+        this.waterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+      }
+      if (this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+      }
     }
     return this.enabled;
+  }
+
+  updateBikeEngine(active, speedNorm, boosting) {
+    if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineFilter) return;
+    if (!this.enabled || !active) {
+      this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      return;
+    }
+    const freq = 52 + speedNorm * 88 + (boosting ? 26 : 0);
+    const cutoff = 220 + speedNorm * 480 + (boosting ? 240 : 0);
+    const vol = 0.035 + speedNorm * 0.055 + (boosting ? 0.025 : 0);
+    this.engineOsc.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.08);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, this.ctx.currentTime, 0.08);
+    this.engineGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.08);
   }
 
   updateWater(speedNorm) {

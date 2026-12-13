@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { riverCenterX } from '../utils/worldMath.js';
+import { CONTROL_MODES, getActiveTarget, riverCenterX } from '../utils/worldMath.js';
 import { createSoftParticleTexture } from '../utils/textures.js';
 import { soundEngine } from '../utils/audio.js';
 
@@ -281,6 +281,7 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
 
     const fireMissile = () => {
       const sim = simRef.current;
+      if (sim.controlMode !== CONTROL_MODES.SAILING) return;
       if (sim.stats.isGameOver || sim.stats.isDying) return;
       if (sim.stats.ammo <= 0) {
         notify('Out of Missiles! Collect Blue Spirit Orbs to Reload');
@@ -367,15 +368,17 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
     const parent = groupRef.current;
     const boatObj = sim.boatRef?.current;
     if (!parent || !boatObj) return;
+    const active = getActiveTarget(sim);
+    const isSailing = sim.controlMode === CONTROL_MODES.SAILING;
 
     while (st.dragons.length < 4) {
-      sim.spawnDragon(sim.boat.z - 140 - Math.random() * 140);
+      sim.spawnDragon(active.z - 140 - Math.random() * 140);
     }
 
     // Update Dragons & Fireball Attacks
     for (let i = st.dragons.length - 1; i >= 0; i--) {
       const d = st.dragons[i];
-      if (d.group.position.z > sim.boat.z + 35) {
+      if (d.group.position.z > active.z + 45) {
         parent.remove(d.group);
         st.dragons.splice(i, 1);
         continue;
@@ -383,9 +386,9 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
 
       d.flapPhase += dt * 6.8;
       d.weavePhase += dt * 1.15;
-      const dzTarget = sim.boat.z - 72;
+      const dzTarget = active.z - 72;
       if (d.group.position.z > dzTarget) {
-        d.group.position.z -= dt * (8.5 + Math.max(0, sim.boat.speed) * 42);
+        d.group.position.z -= dt * (8.5 + (isSailing ? Math.max(0, sim.boat.speed) * 42 : 4));
       } else {
         d.group.position.z += dt * 3.0;
       }
@@ -410,25 +413,27 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
       d.group.rotation.z = THREE.MathUtils.clamp(-dx * 0.04, -0.35, 0.35);
 
       d.fireCooldown -= dt;
-      d.jaw.rotation.x = d.fireCooldown < 0.35 ? 0.35 : 0.0;
-      if (d.fireCooldown <= 0 && !sim.stats.isDying && !sim.stats.isGameOver) {
-        const distToBoat = d.group.position.distanceTo(boatObj.position);
-        if (distToBoat < 145 && distToBoat > 20) {
-          const mouthPos = d.group.position.clone().add(new THREE.Vector3(0, 0.8, 0));
-          const aimTarget = boatObj.position.clone().add(new THREE.Vector3(0, 1.0, -sim.boat.speed * 18));
-          const fbGrp = new THREE.Group();
-          fbGrp.add(
-            new THREE.Mesh(assets.fireballGeo, assets.fireballMat),
-            new THREE.Mesh(assets.fireballGlowGeo, assets.fireballGlowMat)
-          );
-          fbGrp.position.copy(mouthPos);
-          parent.add(fbGrp);
-          st.fireballs.push({
-            group: fbGrp,
-            vel: aimTarget.sub(mouthPos).normalize().multiplyScalar(32),
-            life: 4.5,
-          });
-          soundEngine.playDragonRoar();
+      d.jaw.rotation.x = isSailing && d.fireCooldown < 0.35 ? 0.35 : 0.0;
+      if (d.fireCooldown <= 0) {
+        if (isSailing && !sim.stats.isDying && !sim.stats.isGameOver) {
+          const distToBoat = d.group.position.distanceTo(boatObj.position);
+          if (distToBoat < 145 && distToBoat > 20) {
+            const mouthPos = d.group.position.clone().add(new THREE.Vector3(0, 0.8, 0));
+            const aimTarget = boatObj.position.clone().add(new THREE.Vector3(0, 1.0, -sim.boat.speed * 18));
+            const fbGrp = new THREE.Group();
+            fbGrp.add(
+              new THREE.Mesh(assets.fireballGeo, assets.fireballMat),
+              new THREE.Mesh(assets.fireballGlowGeo, assets.fireballGlowMat)
+            );
+            fbGrp.position.copy(mouthPos);
+            parent.add(fbGrp);
+            st.fireballs.push({
+              group: fbGrp,
+              vel: aimTarget.sub(mouthPos).normalize().multiplyScalar(32),
+              life: 4.5,
+            });
+            soundEngine.playDragonRoar();
+          }
         }
         d.fireCooldown = 2.6 + Math.random() * 2.4;
       }
@@ -556,7 +561,7 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
     // Update projected lock-on reticle position in DOM directly for 60fps smoothness
     const lockEl = sim.lockReticleEl;
     if (lockEl) {
-      const locked = sim.getLockedDragon();
+      const locked = isSailing ? sim.getLockedDragon() : null;
       if (locked && !sim.stats.isDying && !sim.stats.isGameOver) {
         projVec.copy(locked.group.position).project(camera);
         if (projVec.z < 1) {

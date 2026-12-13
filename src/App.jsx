@@ -3,10 +3,29 @@ import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import RiverWorld from './components/RiverWorld.jsx';
 import Boat from './components/Boat.jsx';
+import Bike, { BIKE_SPAWN_X, BIKE_SPAWN_Z } from './components/Bike.jsx';
+import Player from './components/Player.jsx';
 import Dragons from './components/Dragons.jsx';
 import Beasts from './components/Beasts.jsx';
+import CameraController from './components/CameraController.jsx';
 import HUD from './components/HUD.jsx';
-import { CAM_MODES, TOD_PRESETS, riverCenterX, riverTangentAngle } from './utils/worldMath.js';
+import {
+  CAM_MODES,
+  CONTROL_MODES,
+  DOCK_MAX_X,
+  DOCK_MIN_X,
+  DOCK_Y,
+  DOCK_Z,
+  SHORE_X0,
+  TOD_PRESETS,
+  getGroundHeight,
+  getInteractionPrompt,
+  isWalkable,
+  riverCenterX,
+  riverHalfWidth,
+  riverTangentAngle,
+  terrainHeight,
+} from './utils/worldMath.js';
 import { soundEngine } from './utils/audio.js';
 
 export default function App() {
@@ -21,8 +40,10 @@ export default function App() {
   const toastTimerRef = useRef(null);
 
   const simRef = useRef({
+    started: autostart,
     totalTime: 0,
     lanternIntensity: 0.5,
+    controlMode: CONTROL_MODES.ON_FOOT,
     camMode: 0,
     todIndex: 0,
     orbitYaw: 0,
@@ -32,11 +53,32 @@ export default function App() {
     keys: {},
     activeRocks: [],
     lockReticleEl: null,
+    player: {
+      x: SHORE_X0 + 0.3,
+      y: DOCK_Y,
+      z: 0.15,
+      yaw: riverTangentAngle(0) + 0.5,
+      speed: 0,
+      isMoving: false,
+      isSprinting: false,
+    },
+    bike: {
+      x: BIKE_SPAWN_X,
+      y: terrainHeight(BIKE_SPAWN_X, BIKE_SPAWN_Z),
+      z: BIKE_SPAWN_Z,
+      yaw: riverTangentAngle(BIKE_SPAWN_Z),
+      speed: 0,
+      steerAngle: 0,
+      pitch: 0,
+      roll: 0.11,
+      wheelSpin: 0,
+      boosting: false,
+    },
     boat: {
-      x: riverCenterX(0),
+      x: SHORE_X0 - 2.6,
       z: 0,
       yaw: riverTangentAngle(0),
-      speed: 0.24,
+      speed: 0,
       steerVel: 0,
       windEnergy: 1.0,
       rippleTimer: 0,
@@ -73,7 +115,9 @@ export default function App() {
     dragonsSlain: 0,
     orbs: 0,
     distance: 0,
-    speedKnots: 16,
+    speedKmh: 0,
+    mode: CONTROL_MODES.ON_FOOT,
+    interactionPrompt: 'Press [E] to Board Ship',
     windEnergy: 1,
     damageFlash: 0,
     camMode: 0,
@@ -90,6 +134,16 @@ export default function App() {
 
   const syncHud = useCallback(() => {
     const sim = simRef.current;
+    let speedKmh = 0;
+    if (sim.controlMode === CONTROL_MODES.DRIVING_BIKE) {
+      speedKmh = Math.round(Math.abs(sim.bike.speed) * 3.6);
+    } else if (sim.controlMode === CONTROL_MODES.SAILING) {
+      speedKmh = Math.round(Math.abs(sim.boat.speed) * 120);
+    } else {
+      speedKmh = Math.round(Math.abs(sim.player.speed) * 1.4);
+    }
+    const { prompt } = getInteractionPrompt(sim);
+
     setHud({
       hp: sim.stats.hp,
       maxHp: sim.stats.maxHp,
@@ -99,7 +153,9 @@ export default function App() {
       dragonsSlain: sim.stats.dragonsSlain,
       orbs: sim.stats.orbs,
       distance: sim.stats.distance,
-      speedKnots: Math.round(Math.abs(sim.boat.speed) * 65),
+      speedKmh,
+      mode: sim.controlMode,
+      interactionPrompt: prompt,
       windEnergy: sim.boat.windEnergy,
       damageFlash: sim.stats.damageFlash,
       camMode: sim.camMode,
@@ -108,6 +164,75 @@ export default function App() {
       deathReason: sim.stats.deathReason,
     });
   }, []);
+
+  const handleInteract = useCallback(() => {
+    const sim = simRef.current;
+    if (!started || sim.stats.isDying || sim.stats.isGameOver) return;
+    const { action } = getInteractionPrompt(sim);
+    if (!action) return;
+
+    if (action === 'BOARD_SHIP') {
+      sim.controlMode = CONTROL_MODES.SAILING;
+      sim.orbitYaw = 0;
+      soundEngine.playChime(523.25);
+      notify('Boarded Warship! W/S Sail, Space Boost, F/Click Fire');
+    } else if (action === 'DISEMBARK') {
+      const b = sim.boat;
+      const cx = riverCenterX(b.z);
+      const hw = riverHalfWidth(b.z);
+      const side = b.x >= cx ? 1 : -1;
+
+      // If near the wooden dock, disembark right onto the dock
+      if (side === 1 && Math.abs(b.z - DOCK_Z) <= 3.5) {
+        sim.player.x = (DOCK_MIN_X + DOCK_MAX_X) * 0.5 - 0.3;
+        sim.player.z = DOCK_Z;
+        sim.player.y = DOCK_Y;
+      } else {
+        const landX = cx + side * (hw + 1.45);
+        sim.player.x = landX;
+        sim.player.z = b.z;
+        sim.player.y = getGroundHeight(landX, b.z);
+      }
+      sim.player.yaw = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+      sim.player.speed = 0;
+      b.speed = 0;
+      b.steerVel = 0;
+      sim.controlMode = CONTROL_MODES.ON_FOOT;
+      sim.orbitYaw = 0;
+      soundEngine.playChime(440);
+      notify('Disembarked onto the riverbank');
+    } else if (action === 'RIDE_BIKE') {
+      sim.controlMode = CONTROL_MODES.DRIVING_BIKE;
+      sim.orbitYaw = 0;
+      soundEngine.playChime(659.25);
+      notify('On Motorbike! W/S Throttle, A/D Steer, Shift Boost');
+    } else if (action === 'DISMOUNT_BIKE') {
+      const bk = sim.bike;
+      const rightX = Math.cos(bk.yaw);
+      const rightZ = -Math.sin(bk.yaw);
+      const candidates = [
+        [bk.x - rightX * 1.4, bk.z - rightZ * 1.4],
+        [bk.x + rightX * 1.4, bk.z + rightZ * 1.4],
+        [bk.x + Math.sin(bk.yaw) * 1.5, bk.z + Math.cos(bk.yaw) * 1.5],
+      ];
+      let chosen = candidates[0];
+      for (const c of candidates) {
+        if (isWalkable(c[0], c[1])) {
+          chosen = c;
+          break;
+        }
+      }
+      sim.player.x = chosen[0];
+      sim.player.z = chosen[1];
+      sim.player.y = getGroundHeight(chosen[0], chosen[1]);
+      sim.player.yaw = bk.yaw;
+      sim.player.speed = 0;
+      sim.controlMode = CONTROL_MODES.ON_FOOT;
+      soundEngine.updateBikeEngine(false, 0, false);
+      notify('Dismounted motorbike');
+    }
+    syncHud();
+  }, [started, notify, syncHud]);
 
   const damageBoat = useCallback(
     (amount, reason) => {
@@ -158,7 +283,7 @@ export default function App() {
   const handleStart = useCallback(() => {
     setStarted(true);
     toggleAudio(true);
-    notify('Dragons sighted ahead — press F or Click to fire!');
+    notify('Explore the bank, ride the bike, or press [E] to board your ship!');
   }, [toggleAudio, notify]);
 
   const handleRestart = useCallback(() => {
@@ -177,24 +302,47 @@ export default function App() {
     sim.stats.isGameOver = false;
     sim.stats.deathReason = '';
 
-    sim.boat.x = riverCenterX(0);
+    sim.controlMode = CONTROL_MODES.ON_FOOT;
+    sim.orbitYaw = 0;
+
+    sim.boat.x = SHORE_X0 - 2.6;
     sim.boat.z = 0;
     sim.boat.yaw = riverTangentAngle(0);
-    sim.boat.speed = 0.24;
+    sim.boat.speed = 0;
     sim.boat.steerVel = 0;
     sim.boat.windEnergy = 1.0;
+
+    sim.player.x = SHORE_X0 + 0.3;
+    sim.player.z = 0.15;
+    sim.player.y = DOCK_Y;
+    sim.player.yaw = riverTangentAngle(0) + 0.5;
+    sim.player.speed = 0;
+
+    sim.bike.x = BIKE_SPAWN_X;
+    sim.bike.z = BIKE_SPAWN_Z;
+    sim.bike.y = terrainHeight(BIKE_SPAWN_X, BIKE_SPAWN_Z);
+    sim.bike.yaw = riverTangentAngle(BIKE_SPAWN_Z);
+    sim.bike.speed = 0;
+    sim.bike.steerAngle = 0;
+    sim.bike.pitch = 0;
+    sim.bike.roll = 0.11;
 
     if (sim.boatRef?.current) {
       sim.boatRef.current.rotation.set(0, sim.boat.yaw, 0);
       sim.boatRef.current.position.set(sim.boat.x, 0.1, 0);
     }
 
+    soundEngine.updateBikeEngine(false, 0, false);
     sim.resetWorld?.();
     sim.resetDragons?.();
     sim.resetBeasts?.();
     syncHud();
-    notify('New Voyage Begun!');
+    notify('New Adventure Begun!');
   }, [notify, syncHud]);
+
+  useEffect(() => {
+    simRef.current.started = started;
+  }, [started]);
 
   // Keep lock reticle DOM ref and 10Hz HUD refresh
   useEffect(() => {
@@ -212,7 +360,8 @@ export default function App() {
     const onKeyDown = (e) => {
       simRef.current.keys[e.code] = true;
       if (e.repeat) return;
-      if (e.code === 'KeyF') simRef.current.fireMissile?.();
+      if (e.code === 'KeyE') handleInteract();
+      else if (e.code === 'KeyF') simRef.current.fireMissile?.();
       else if (e.code === 'KeyC') cycleCam();
       else if (e.code === 'KeyL') cycleTod();
       else if (e.code === 'KeyM') toggleAudio();
@@ -252,7 +401,8 @@ export default function App() {
         e.button === 0 &&
         dragDist < 6 &&
         e.target.tagName === 'CANVAS' &&
-        started
+        started &&
+        simRef.current.controlMode === CONTROL_MODES.SAILING
       ) {
         simRef.current.fireMissile?.();
       }
@@ -281,14 +431,14 @@ export default function App() {
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [started, cycleCam, cycleTod, toggleAudio]);
+  }, [started, handleInteract, cycleCam, cycleTod, toggleAudio]);
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ fov: 58, near: 0.2, far: 650, position: [0, 6, 16] }}
+        camera={{ fov: 58, near: 0.2, far: 650, position: [SHORE_X0 + 3.5, DOCK_Y + 3.2, 6.5] }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -298,6 +448,8 @@ export default function App() {
       >
         <RiverWorld simRef={simRef} syncHud={syncHud} notify={notify} />
         <Boat simRef={simRef} damageBoat={damageBoat} syncHud={syncHud} />
+        <Bike simRef={simRef} />
+        <Player simRef={simRef} />
         <Dragons
           simRef={simRef}
           damageBoat={damageBoat}
@@ -305,6 +457,7 @@ export default function App() {
           notify={notify}
         />
         <Beasts simRef={simRef} />
+        <CameraController simRef={simRef} />
       </Canvas>
 
       <HUD

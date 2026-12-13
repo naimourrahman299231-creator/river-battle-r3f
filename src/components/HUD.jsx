@@ -1,5 +1,11 @@
 import React from 'react';
-import { CAM_MODES, CAM_SHORT, TOD_PRESETS } from '../utils/worldMath.js';
+import {
+  CAM_MODES,
+  CAM_SHORT,
+  CONTROL_MODES,
+  MODE_LABELS,
+  TOD_PRESETS,
+} from '../utils/worldMath.js';
 
 export default function HUD({
   hud,
@@ -35,8 +41,14 @@ export default function HUD({
         <div className="hud-panel glass">
           <h1 className="hud-title">
             <span className="hud-brand">Aetheria Warship</span>
-            <span className="score-badge">Score: {Math.floor(hud.score)}</span>
+            <span className={`mode-badge ${hud.mode.toLowerCase()}`}>
+              {MODE_LABELS[hud.mode]}
+            </span>
           </h1>
+          <div className="bar-label" style={{ marginBottom: '6px' }}>
+            <span>Score: <b style={{ color: '#fde047' }}>{Math.floor(hud.score)}</b></span>
+            <span>Mode: <b style={{ color: '#f8fafc' }}>{MODE_LABELS[hud.mode]}</b></span>
+          </div>
 
           <div className="bar-label">
             <span>Hull Integrity</span>
@@ -73,7 +85,7 @@ export default function HUD({
               Distance <span className="stat-val">{Math.floor(hud.distance)} m</span>
             </div>
             <div>
-              Speed <span className="stat-val">{hud.speedKnots} kt</span>
+              Speed <span className="stat-val">{hud.speedKmh} KM/H</span>
             </div>
             <div>
               Sky <span className="stat-val">{TOD_PRESETS[hud.todIndex].name}</span>
@@ -93,9 +105,11 @@ export default function HUD({
           <button className="pill-btn" onClick={onCycleTod} title="Cycle Sky (L)">
             Sky: {TOD_PRESETS[hud.todIndex].name}
           </button>
-          <button className="pill-btn" onClick={onFire} title="Fire Homing Missile (F / Click)">
-            Fire Missile (F)
-          </button>
+          {hud.mode === CONTROL_MODES.SAILING && (
+            <button className="pill-btn" onClick={onFire} title="Fire Homing Missile (F / Click)">
+              Fire Missile (F)
+            </button>
+          )}
           <button
             className={`pill-btn ${audioEnabled ? 'active' : ''}`}
             onClick={onToggleAudio}
@@ -111,10 +125,29 @@ export default function HUD({
 
       {!hudHidden && (
         <div className="controls-bar glass">
-          <b>W/S</b> Sail &middot; <b>A/D</b> Steer &middot; <b>Space</b> Wind Surge &middot;{' '}
-          <b>F / Click</b> Fire Missile &middot; <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot;{' '}
-          <b>L</b> Sky &middot; <b>M</b> Audio
+          {hud.mode === CONTROL_MODES.ON_FOOT && (
+            <>
+              <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>E</b> Board / Ride &middot;{' '}
+              <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot; <b>L</b> Sky &middot; <b>M</b> Audio
+            </>
+          )}
+          {hud.mode === CONTROL_MODES.DRIVING_BIKE && (
+            <>
+              <b>W/S</b> Throttle / Brake &middot; <b>A/D</b> Steer &middot; <b>Shift</b> Boost &middot;{' '}
+              <b>E</b> Dismount &middot; <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot; <b>L</b> Sky
+            </>
+          )}
+          {hud.mode === CONTROL_MODES.SAILING && (
+            <>
+              <b>W/S</b> Sail &middot; <b>A/D</b> Steer &middot; <b>Space</b> Wind Surge &middot;{' '}
+              <b>F / Click</b> Fire Missile &middot; <b>E</b> Disembark &middot; <b>C</b> Cam
+            </>
+          )}
         </div>
+      )}
+
+      {!hudHidden && started && !hud.isGameOver && hud.interactionPrompt && (
+        <div className="interact-prompt glass">{hud.interactionPrompt}</div>
       )}
 
       <div ref={lockReticleRef} className="lock-reticle" style={{ display: 'none' }}>
@@ -129,13 +162,13 @@ export default function HUD({
           <div className="modal-card glass">
             <h2>Aetheria: Dragon River Warship</h2>
             <p>
-              Command an armed wooden warship down an enchanted winding river.
-              Lock onto fire-breathing dragons with twin bow-mounted homing missiles,
-              watch tigers and lions roam the wild banks, and collect glowing Spirit Orbs
-              to repair your hull and reload munitions.
+              Begin on the wooden dock beside your moored warship and off-road dirt bike.
+              Explore the enchanted riverbanks on foot or by motorbike, then press <b>E</b> to board
+              your warship, lock onto fire-breathing dragons with homing missiles, and collect
+              glowing Spirit Orbs!
             </p>
             <button className="primary-btn" onClick={onStart}>
-              Set Sail &amp; Battle
+              Begin Adventure
             </button>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { mulberry32, riverCenterX, riverHalfWidth, terrainHeight } from '../utils/worldMath.js';
+import { mulberry32, riverCenterX, riverHalfWidth, terrainHeight, getActiveTarget } from '../utils/worldMath.js';
 import { createTigerTexture } from '../utils/textures.js';
 
 const BEAST_SLOTS = 18;
@@ -123,10 +123,13 @@ export default function Beasts({ simRef }) {
     const t = sim.totalTime;
     const pool = poolRef.current;
 
+    const active = getActiveTarget(sim);
     for (let i = 0; i < pool.length; i++) {
       const an = pool[i];
-      if (an.baseZ > sim.boat.z + 55) {
+      if (an.baseZ > active.z + 55) {
         an.baseZ -= BEAST_SLOTS * 28;
+      } else if (an.baseZ < active.z - BEAST_SLOTS * 28 + 30) {
+        an.baseZ += BEAST_SLOTS * 28;
       }
 
       an.zLocal += an.dir * an.speed * dt;

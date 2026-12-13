@@ -64,6 +64,87 @@ export function mulberry32(seed) {
 export const CAM_MODES = ['Adventure Chase', 'Dragon Lock-On', 'Deck View'];
 export const CAM_SHORT = ['Chase', 'Dragon Cam', 'Deck'];
 
+export const CONTROL_MODES = {
+  ON_FOOT: 'ON_FOOT',
+  DRIVING_BIKE: 'DRIVING_BIKE',
+  SAILING: 'SAILING',
+};
+
+export const MODE_LABELS = {
+  ON_FOOT: 'ON FOOT',
+  DRIVING_BIKE: 'ON BIKE',
+  SAILING: 'SAILING',
+};
+
+export const SHORE_X0 = riverCenterX(0) + riverHalfWidth(0);
+export const DOCK_Z = 0;
+export const DOCK_HALF_W = 2.0;
+export const DOCK_MIN_X = SHORE_X0 - 1.15;
+export const DOCK_MAX_X = SHORE_X0 + 2.3;
+export const DOCK_Y = 0.74;
+
+export function isOnDock(x, z) {
+  return (
+    x >= DOCK_MIN_X &&
+    x <= DOCK_MAX_X &&
+    Math.abs(z - DOCK_Z) <= DOCK_HALF_W
+  );
+}
+
+export function getGroundHeight(x, z) {
+  const th = terrainHeight(x, z);
+  if (isOnDock(x, z)) return Math.max(th, DOCK_Y);
+  return th;
+}
+
+export function isWalkable(x, z) {
+  if (isOnDock(x, z)) return true;
+  const cx = riverCenterX(z);
+  const hw = riverHalfWidth(z);
+  const d = Math.abs(x - cx) - hw;
+  return d >= 0.35 && Math.abs(x - cx) <= 185;
+}
+
+export function getActiveTarget(sim) {
+  if (sim.controlMode === CONTROL_MODES.DRIVING_BIKE) return sim.bike;
+  if (sim.controlMode === CONTROL_MODES.SAILING) return sim.boat;
+  return sim.player;
+}
+
+export function getInteractionPrompt(sim) {
+  const mode = sim.controlMode;
+  if (mode === CONTROL_MODES.ON_FOOT) {
+    const distBoat = Math.hypot(sim.player.x - sim.boat.x, sim.player.z - sim.boat.z);
+    const distBike = Math.hypot(sim.player.x - sim.bike.x, sim.player.z - sim.bike.z);
+    const canBoard = distBoat <= 4.0;
+    const canRide = distBike <= 3.5;
+
+    if (canBoard && canRide) {
+      return distBike < distBoat
+        ? { action: 'RIDE_BIKE', prompt: 'Press [E] to Ride Bike' }
+        : { action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' };
+    }
+    if (canBoard) return { action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' };
+    if (canRide) return { action: 'RIDE_BIKE', prompt: 'Press [E] to Ride Bike' };
+    return { action: null, prompt: '' };
+  }
+
+  if (mode === CONTROL_MODES.DRIVING_BIKE) {
+    return { action: 'DISMOUNT_BIKE', prompt: 'Press [E] to Dismount Bike' };
+  }
+
+  if (mode === CONTROL_MODES.SAILING) {
+    const cx = riverCenterX(sim.boat.z);
+    const hw = riverHalfWidth(sim.boat.z);
+    const distToLand = hw - Math.abs(sim.boat.x - cx);
+    const distToDock = Math.hypot(sim.boat.x - (DOCK_MIN_X + 0.4), sim.boat.z - DOCK_Z);
+    if (distToLand <= 5.0 || distToDock <= 4.5) {
+      return { action: 'DISEMBARK', prompt: 'Press [E] to Disembark' };
+    }
+  }
+  return { action: null, prompt: '' };
+}
+
 export const TOD_PRESETS = [
   {
     name: 'Sunlit',
