@@ -67,12 +67,14 @@ export const CAM_SHORT = ['Chase', 'Dragon Cam', 'Deck'];
 export const CONTROL_MODES = {
   ON_FOOT: 'ON_FOOT',
   DRIVING_BIKE: 'DRIVING_BIKE',
+  DRIVING_CAR: 'DRIVING_CAR',
   SAILING: 'SAILING',
 };
 
 export const MODE_LABELS = {
   ON_FOOT: 'ON FOOT',
   DRIVING_BIKE: 'ON BIKE',
+  DRIVING_CAR: 'SNOW CAR',
   SAILING: 'SAILING',
 };
 
@@ -82,6 +84,31 @@ export const DOCK_HALF_W = 2.0;
 export const DOCK_MIN_X = SHORE_X0 - 1.15;
 export const DOCK_MAX_X = SHORE_X0 + 2.3;
 export const DOCK_Y = 0.74;
+
+export const SNOW_OUTPOST_ZS = [-245, -980];
+
+export function getSnowFactor(z) {
+  if (z > -140) return 0;
+  const cycle = ((-z - 140) % 740 + 740) % 740;
+  if (cycle < 90) return smoothstep(0, 90, cycle);
+  if (cycle < 410) return 1.0;
+  if (cycle < 500) return 1.0 - smoothstep(410, 500, cycle);
+  return 0;
+}
+
+export const CAR_SPAWNS = [
+  { z: -7.4, bankOffset: 5.4 },
+  { z: -245, bankOffset: 5.5 },
+  { z: -980, bankOffset: 5.5 },
+].map(({ z, bankOffset }) => {
+  const x = riverCenterX(z) + riverHalfWidth(z) + bankOffset;
+  return {
+    x,
+    y: terrainHeight(x, z),
+    z,
+    yaw: riverTangentAngle(z),
+  };
+});
 
 export function isOnDock(x, z) {
   return (
@@ -107,6 +134,9 @@ export function isWalkable(x, z) {
 
 export function getActiveTarget(sim) {
   if (sim.controlMode === CONTROL_MODES.DRIVING_BIKE) return sim.bike;
+  if (sim.controlMode === CONTROL_MODES.DRIVING_CAR) {
+    return sim.cars[sim.activeCarIndex] || sim.cars[0];
+  }
   if (sim.controlMode === CONTROL_MODES.SAILING) return sim.boat;
   return sim.player;
 }
@@ -116,21 +146,48 @@ export function getInteractionPrompt(sim) {
   if (mode === CONTROL_MODES.ON_FOOT) {
     const distBoat = Math.hypot(sim.player.x - sim.boat.x, sim.player.z - sim.boat.z);
     const distBike = Math.hypot(sim.player.x - sim.bike.x, sim.player.z - sim.bike.z);
-    const canBoard = distBoat <= 4.0;
-    const canRide = distBike <= 3.5;
 
-    if (canBoard && canRide) {
-      return distBike < distBoat
-        ? { action: 'RIDE_BIKE', prompt: 'Press [E] to Ride Bike' }
-        : { action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' };
+    let nearestCarIdx = -1;
+    let distCar = Infinity;
+    if (sim.cars) {
+      for (let i = 0; i < sim.cars.length; i++) {
+        const d = Math.hypot(sim.player.x - sim.cars[i].x, sim.player.z - sim.cars[i].z);
+        if (d < distCar) {
+          distCar = d;
+          nearestCarIdx = i;
+        }
+      }
     }
-    if (canBoard) return { action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' };
-    if (canRide) return { action: 'RIDE_BIKE', prompt: 'Press [E] to Ride Bike' };
+
+    const candidates = [];
+    if (distBoat <= 4.0) {
+      candidates.push({ dist: distBoat, action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' });
+    }
+    if (distBike <= 3.5) {
+      candidates.push({ dist: distBike, action: 'RIDE_BIKE', prompt: 'Press [E] to Ride Bike' });
+    }
+    if (distCar <= 4.2 && nearestCarIdx >= 0) {
+      candidates.push({
+        dist: distCar,
+        carIndex: nearestCarIdx,
+        action: 'DRIVE_CAR',
+        prompt: 'Press [E] to Drive Snow Car',
+      });
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => a.dist - b.dist);
+      return candidates[0];
+    }
     return { action: null, prompt: '' };
   }
 
   if (mode === CONTROL_MODES.DRIVING_BIKE) {
     return { action: 'DISMOUNT_BIKE', prompt: 'Press [E] to Dismount Bike' };
+  }
+
+  if (mode === CONTROL_MODES.DRIVING_CAR) {
+    return { action: 'EXIT_CAR', prompt: 'Press [E] to Exit Car' };
   }
 
   if (mode === CONTROL_MODES.SAILING) {

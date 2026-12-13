@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import RiverWorld from './components/RiverWorld.jsx';
 import Boat from './components/Boat.jsx';
 import Bike, { BIKE_SPAWN_X, BIKE_SPAWN_Z } from './components/Bike.jsx';
+import SnowCar from './components/SnowCar.jsx';
 import Player from './components/Player.jsx';
 import Dragons from './components/Dragons.jsx';
 import Beasts from './components/Beasts.jsx';
@@ -11,6 +12,7 @@ import CameraController from './components/CameraController.jsx';
 import HUD from './components/HUD.jsx';
 import {
   CAM_MODES,
+  CAR_SPAWNS,
   CONTROL_MODES,
   DOCK_MAX_X,
   DOCK_MIN_X,
@@ -41,9 +43,11 @@ export default function App() {
 
   const simRef = useRef({
     started: autostart,
+    hasMovedSinceStart: false,
     totalTime: 0,
     lanternIntensity: 0.5,
     controlMode: CONTROL_MODES.ON_FOOT,
+    activeCarIndex: 0,
     camMode: 0,
     todIndex: 0,
     orbitYaw: 0,
@@ -74,6 +78,18 @@ export default function App() {
       wheelSpin: 0,
       boosting: false,
     },
+    cars: CAR_SPAWNS.map((sp) => ({
+      x: sp.x,
+      y: sp.y,
+      z: sp.z,
+      yaw: sp.yaw,
+      speed: 0,
+      steerAngle: 0,
+      pitch: 0,
+      roll: 0,
+      wheelSpin: 0,
+      boosting: false,
+    })),
     boat: {
       x: SHORE_X0 - 2.6,
       z: 0,
@@ -137,6 +153,9 @@ export default function App() {
     let speedKmh = 0;
     if (sim.controlMode === CONTROL_MODES.DRIVING_BIKE) {
       speedKmh = Math.round(Math.abs(sim.bike.speed) * 3.6);
+    } else if (sim.controlMode === CONTROL_MODES.DRIVING_CAR) {
+      const activeCar = sim.cars[sim.activeCarIndex] || sim.cars[0];
+      speedKmh = Math.round(Math.abs(activeCar.speed) * 3.6);
     } else if (sim.controlMode === CONTROL_MODES.SAILING) {
       speedKmh = Math.round(Math.abs(sim.boat.speed) * 120);
     } else {
@@ -168,8 +187,11 @@ export default function App() {
   const handleInteract = useCallback(() => {
     const sim = simRef.current;
     if (!started || sim.stats.isDying || sim.stats.isGameOver) return;
-    const { action } = getInteractionPrompt(sim);
+    const hit = getInteractionPrompt(sim);
+    const { action } = hit;
     if (!action) return;
+
+    sim.hasMovedSinceStart = true;
 
     if (action === 'BOARD_SHIP') {
       sim.controlMode = CONTROL_MODES.SAILING;
@@ -230,6 +252,36 @@ export default function App() {
       sim.controlMode = CONTROL_MODES.ON_FOOT;
       soundEngine.updateBikeEngine(false, 0, false);
       notify('Dismounted motorbike');
+    } else if (action === 'DRIVE_CAR') {
+      sim.activeCarIndex = hit.carIndex ?? 0;
+      sim.controlMode = CONTROL_MODES.DRIVING_CAR;
+      sim.orbitYaw = 0;
+      soundEngine.playChime(587.33);
+      notify('Driving 4x4 Snow Car! W/S Drive, A/D Steer, Shift Turbo');
+    } else if (action === 'EXIT_CAR') {
+      const car = sim.cars[sim.activeCarIndex] || sim.cars[0];
+      const rightX = Math.cos(car.yaw);
+      const rightZ = -Math.sin(car.yaw);
+      const candidates = [
+        [car.x - rightX * 1.9, car.z - rightZ * 1.9],
+        [car.x + rightX * 1.9, car.z + rightZ * 1.9],
+        [car.x + Math.sin(car.yaw) * 2.2, car.z + Math.cos(car.yaw) * 2.2],
+      ];
+      let chosen = candidates[0];
+      for (const c of candidates) {
+        if (isWalkable(c[0], c[1])) {
+          chosen = c;
+          break;
+        }
+      }
+      sim.player.x = chosen[0];
+      sim.player.z = chosen[1];
+      sim.player.y = getGroundHeight(chosen[0], chosen[1]);
+      sim.player.yaw = car.yaw;
+      sim.player.speed = 0;
+      sim.controlMode = CONTROL_MODES.ON_FOOT;
+      soundEngine.updateBikeEngine(false, 0, false);
+      notify('Exited Snow Car');
     }
     syncHud();
   }, [started, notify, syncHud]);
@@ -303,6 +355,8 @@ export default function App() {
     sim.stats.deathReason = '';
 
     sim.controlMode = CONTROL_MODES.ON_FOOT;
+    sim.activeCarIndex = 0;
+    sim.hasMovedSinceStart = false;
     sim.orbitYaw = 0;
 
     sim.boat.x = SHORE_X0 - 2.6;
@@ -326,6 +380,19 @@ export default function App() {
     sim.bike.steerAngle = 0;
     sim.bike.pitch = 0;
     sim.bike.roll = 0.11;
+
+    CAR_SPAWNS.forEach((sp, idx) => {
+      if (sim.cars[idx]) {
+        sim.cars[idx].x = sp.x;
+        sim.cars[idx].y = sp.y;
+        sim.cars[idx].z = sp.z;
+        sim.cars[idx].yaw = sp.yaw;
+        sim.cars[idx].speed = 0;
+        sim.cars[idx].steerAngle = 0;
+        sim.cars[idx].pitch = 0;
+        sim.cars[idx].roll = 0;
+      }
+    });
 
     if (sim.boatRef?.current) {
       sim.boatRef.current.rotation.set(0, sim.boat.yaw, 0);
@@ -385,6 +452,7 @@ export default function App() {
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       dragDist += Math.hypot(dx, dy);
+      if (dragDist > 4) simRef.current.hasMovedSinceStart = true;
       simRef.current.orbitYaw -= dx * 0.0055;
       simRef.current.orbitPitch = THREE.MathUtils.clamp(
         simRef.current.orbitPitch + dy * 0.004,
@@ -449,6 +517,7 @@ export default function App() {
         <RiverWorld simRef={simRef} syncHud={syncHud} notify={notify} />
         <Boat simRef={simRef} damageBoat={damageBoat} syncHud={syncHud} />
         <Bike simRef={simRef} />
+        <SnowCar simRef={simRef} />
         <Player simRef={simRef} />
         <Dragons
           simRef={simRef}

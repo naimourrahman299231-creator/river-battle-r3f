@@ -137,6 +137,12 @@ export default function HUD({
               <b>E</b> Dismount &middot; <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot; <b>L</b> Sky
             </>
           )}
+          {hud.mode === CONTROL_MODES.DRIVING_CAR && (
+            <>
+              <b>W/S</b> Accelerate / Reverse &middot; <b>A/D</b> Steer &middot; <b>Shift</b> Turbo &middot;{' '}
+              <b>E</b> Exit Car &middot; <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot; <b>L</b> Sky
+            </>
+          )}
           {hud.mode === CONTROL_MODES.SAILING && (
             <>
               <b>W/S</b> Sail &middot; <b>A/D</b> Steer &middot; <b>Space</b> Wind Surge &middot;{' '}
@@ -162,10 +168,9 @@ export default function HUD({
           <div className="modal-card glass">
             <h2>Aetheria: Dragon River Warship</h2>
             <p>
-              Begin on the wooden dock beside your moored warship and off-road dirt bike.
-              Explore the enchanted riverbanks on foot or by motorbike, then press <b>E</b> to board
-              your warship, lock onto fire-breathing dragons with homing missiles, and collect
-              glowing Spirit Orbs!
+              Begin on the wooden dock beside your moored warship, off-road dirt bike, and 4x4 Snow
+              Buggy. Explore the lush Jungle and Snow &amp; Glacier biomes on foot or by vehicle,
+              then press <b>E</b> to board your warship and battle fire-breathing dragons!
             </p>
             <button className="primary-btn" onClick={onStart}>
               Begin Adventure

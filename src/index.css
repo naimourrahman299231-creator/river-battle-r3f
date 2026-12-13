@@ -210,6 +210,12 @@ body,
   border-color: rgba(251, 146, 60, 0.55);
 }
 
+.mode-badge.driving_car {
+  background: rgba(186, 230, 253, 0.24);
+  color: #bae6fd;
+  border-color: rgba(125, 211, 252, 0.65);
+}
+
 .mode-badge.sailing {
   background: rgba(14, 165, 233, 0.28);
   color: #7dd3fc;

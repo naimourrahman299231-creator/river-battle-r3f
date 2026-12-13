@@ -7,8 +7,10 @@ import {
   DOCK_MIN_X,
   DOCK_Y,
   DOCK_Z,
+  SNOW_OUTPOST_ZS,
   TOD_PRESETS,
   getActiveTarget,
+  getSnowFactor,
   mulberry32,
   riverCenterX,
   riverHalfWidth,
@@ -36,6 +38,15 @@ const REEDS_PER_CHUNK = 100;
 const TOTAL_REEDS = CHUNK_COUNT * REEDS_PER_CHUNK;
 const ROCKS_PER_CHUNK = 14;
 const TOTAL_ROCKS = CHUNK_COUNT * ROCKS_PER_CHUNK;
+const CRYSTALS_PER_CHUNK = 18;
+const TOTAL_CRYSTALS = CHUNK_COUNT * CRYSTALS_PER_CHUNK;
+const FLOES_PER_CHUNK = 10;
+const TOTAL_FLOES = CHUNK_COUNT * FLOES_PER_CHUNK;
+const SNOW_COUNT = 420;
+
+const PINE_BASE_PALETTE = [0x1b4332, 0x14532d, 0x1e4d3b, 0x2d6a4f];
+const SNOW_CAP_PALETTE = [0xf8fafc, 0xe2e8f0, 0xf1f5f9, 0xe0f2fe];
+const SNOW_REED_PALETTE = [0xcbd5e1, 0xe2e8f0, 0x93c5fd, 0xbae6fd];
 
 const WATER_W = 700;
 const WATER_L = 700;
@@ -488,6 +499,46 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       depthWrite: false,
     });
 
+    const crystalGeo = new THREE.ConeGeometry(0.45, 2.4, 6);
+    crystalGeo.translate(0, 1.0, 0);
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.35,
+      roughness: 0.14,
+      metalness: 0.25,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.88,
+    });
+
+    const floeGeo = new THREE.DodecahedronGeometry(1.15, 0);
+    const floeMat = new THREE.MeshStandardMaterial({
+      color: 0xeef6ff,
+      roughness: 0.32,
+      metalness: 0.08,
+      flatShading: true,
+    });
+
+    const snowPos = new Float32Array(SNOW_COUNT * 3);
+    const snowSeeds = Array.from({ length: SNOW_COUNT }, () => ({
+      dx: (Math.random() - 0.5) * 95,
+      y: Math.random() * 24,
+      dz: (Math.random() - 0.5) * 110,
+      speed: 2.4 + Math.random() * 2.2,
+      phase: Math.random() * 6.28,
+    }));
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+    const snowMat = new THREE.PointsMaterial({
+      map: softTex,
+      color: 0xf8fafc,
+      size: 0.48,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+
     const dockWoodMat = new THREE.MeshStandardMaterial({
       map: woodTex.map,
       bumpMap: woodTex.bump,
@@ -532,6 +583,13 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       moteGeo,
       moteMat,
       moteSeeds,
+      crystalGeo,
+      crystalMat,
+      floeGeo,
+      floeMat,
+      snowGeo,
+      snowMat,
+      snowSeeds,
       dockWoodMat,
       dockPostMat,
       dockBrassMat,
@@ -543,21 +601,34 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     const trunkInst = new THREE.InstancedMesh(resources.trunkGeo, resources.trunkMat, TOTAL_TREES);
     trunkInst.castShadow = true;
     trunkInst.receiveShadow = true;
+    trunkInst.frustumCulled = false;
 
     const canopyBaseInst = new THREE.InstancedMesh(resources.canopyBaseGeo, resources.canopyMat, TOTAL_TREES);
     canopyBaseInst.castShadow = true;
     canopyBaseInst.receiveShadow = true;
+    canopyBaseInst.frustumCulled = false;
 
     const canopyTopInst = new THREE.InstancedMesh(resources.canopyTopGeo, resources.canopyMat, TOTAL_TREES);
     canopyTopInst.castShadow = true;
     canopyTopInst.receiveShadow = true;
+    canopyTopInst.frustumCulled = false;
 
     const reedInst = new THREE.InstancedMesh(resources.reedGeo, resources.reedMat, TOTAL_REEDS);
     reedInst.receiveShadow = true;
+    reedInst.frustumCulled = false;
 
     const rockInst = new THREE.InstancedMesh(resources.rockGeo, resources.rockMat, TOTAL_ROCKS);
     rockInst.castShadow = true;
     rockInst.receiveShadow = true;
+    rockInst.frustumCulled = false;
+
+    const crystalInst = new THREE.InstancedMesh(resources.crystalGeo, resources.crystalMat, TOTAL_CRYSTALS);
+    crystalInst.castShadow = true;
+    crystalInst.frustumCulled = false;
+
+    const floeInst = new THREE.InstancedMesh(resources.floeGeo, resources.floeMat, TOTAL_FLOES);
+    floeInst.receiveShadow = true;
+    floeInst.frustumCulled = false;
 
     const chunks = [];
     for (let i = 0; i < CHUNK_COUNT; i++) {
@@ -568,6 +639,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const mesh = new THREE.Mesh(geo, resources.terrainMat);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
+      mesh.frustumCulled = false;
       chunks.push({ slotIndex: i, chunkIdx: 0, mesh });
     }
 
@@ -577,6 +649,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       canopyTopInst,
       reedInst,
       rockInst,
+      crystalInst,
+      floeInst,
       chunks,
       activeOrbs: [],
       frontChunkIdx: CHUNK_COUNT - 2,
@@ -604,17 +678,52 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       pos.setY(i, h);
 
       const distBank = Math.abs(wx - riverCenterX(wz)) - riverHalfWidth(wz);
-      if (distBank < 0.8) tmpColor.setRGB(0.76, 0.71, 0.56);
-      else if (distBank < 4.5) tmpColor.setRGB(0.28, 0.55, 0.25);
-      else if (h < 10.5) tmpColor.setRGB(0.2, 0.44, 0.2);
-      else tmpColor.setRGB(0.32, 0.46, 0.26);
-      col.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
+      const snow = getSnowFactor(wz);
+
+      let jr, jg, jb;
+      if (distBank < 0.8) {
+        jr = 0.76; jg = 0.71; jb = 0.56;
+      } else if (distBank < 4.5) {
+        jr = 0.28; jg = 0.55; jb = 0.25;
+      } else if (h < 10.5) {
+        jr = 0.2; jg = 0.44; jb = 0.2;
+      } else {
+        jr = 0.32; jg = 0.46; jb = 0.26;
+      }
+
+      if (snow > 0.001) {
+        let sr, sg, sb;
+        if (distBank < 0.7) {
+          sr = 0.78; sg = 0.85; sb = 0.92;
+        } else if (h < 9.5) {
+          sr = 0.93; sg = 0.96; sb = 1.0;
+        } else {
+          sr = 0.82; sg = 0.91; sb = 0.99;
+        }
+        col.setXYZ(
+          i,
+          THREE.MathUtils.lerp(jr, sr, snow),
+          THREE.MathUtils.lerp(jg, sg, snow),
+          THREE.MathUtils.lerp(jb, sb, snow)
+        );
+      } else {
+        col.setXYZ(i, jr, jg, jb);
+      }
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
     chunk.mesh.geometry.computeVertexNormals();
+    chunk.mesh.geometry.computeBoundingSphere();
 
     const rand = mulberry32(chunkIdx * 7919 + 17);
+    const isNearClearedZone = (side, wz, dist) => {
+      if (side !== 1 || dist >= 11.5) return false;
+      if (Math.abs(wz) < 14) return true;
+      for (let oi = 0; oi < SNOW_OUTPOST_ZS.length; oi++) {
+        if (Math.abs(wz - SNOW_OUTPOST_ZS[oi]) < 11) return true;
+      }
+      return false;
+    };
 
     // Trees
     const treeBaseIdx = chunk.slotIndex * TREES_PER_CHUNK;
@@ -624,8 +733,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wz = zStart - rand() * CHUNK_LEN;
       const hw = riverHalfWidth(wz);
       let distFromBank = 3.4 + Math.pow(rand(), 0.72) * 105.0;
-      if (side === 1 && Math.abs(wz) < 14 && distFromBank < 11.5) {
-        distFromBank = 11.5 + rand() * 85.0;
+      if (isNearClearedZone(side, wz, distFromBank)) {
+        distFromBank = 12.0 + rand() * 85.0;
       }
       const wx = riverCenterX(wz) + side * (hw + distFromBank);
       const wy = terrainHeight(wx, wz) - 0.15;
@@ -640,18 +749,26 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.canopyBaseInst.setMatrixAt(instIdx, dummy.matrix);
       worldState.canopyTopInst.setMatrixAt(instIdx, dummy.matrix);
 
-      const roll = rand();
-      let hex;
-      if (distFromBank < 26 && roll < 0.26) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
-      else if (roll < 0.12) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
-      else hex = TREE_PALETTE[Math.floor(rand() * 7)];
-      tmpColor.setHex(hex);
-      worldState.canopyBaseInst.setColorAt(instIdx, tmpColor);
-      tmpColor.offsetHSL(0, 0.02, 0.06);
-      worldState.canopyTopInst.setColorAt(instIdx, tmpColor);
+      const snow = getSnowFactor(wz);
+      if (rand() < snow) {
+        tmpColor.setHex(PINE_BASE_PALETTE[Math.floor(rand() * PINE_BASE_PALETTE.length)]);
+        worldState.canopyBaseInst.setColorAt(instIdx, tmpColor);
+        tmpColor.setHex(SNOW_CAP_PALETTE[Math.floor(rand() * SNOW_CAP_PALETTE.length)]);
+        worldState.canopyTopInst.setColorAt(instIdx, tmpColor);
+      } else {
+        const roll = rand();
+        let hex;
+        if (distFromBank < 26 && roll < 0.26) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
+        else if (roll < 0.12) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
+        else hex = TREE_PALETTE[Math.floor(rand() * 7)];
+        tmpColor.setHex(hex);
+        worldState.canopyBaseInst.setColorAt(instIdx, tmpColor);
+        tmpColor.offsetHSL(0, 0.02, 0.06);
+        worldState.canopyTopInst.setColorAt(instIdx, tmpColor);
+      }
     }
 
-    // Reeds
+    // Reeds / Bushes
     const reedBaseIdx = chunk.slotIndex * REEDS_PER_CHUNK;
     for (let r = 0; r < REEDS_PER_CHUNK; r++) {
       const instIdx = reedBaseIdx + r;
@@ -659,8 +776,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wz = zStart - rand() * CHUNK_LEN;
       const hw = riverHalfWidth(wz);
       let bankOff = -0.3 + rand() * 8.5;
-      if (side === 1 && Math.abs(wz) < 10 && bankOff < 6.5) {
-        bankOff = 6.5 + rand() * 6.0;
+      if (isNearClearedZone(side, wz, bankOff)) {
+        bankOff = 9.5 + rand() * 5.0;
       }
       const wx = riverCenterX(wz) + side * (hw + bankOff);
       const wy = Math.max(-0.2, terrainHeight(wx, wz) - 0.1);
@@ -670,11 +787,17 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       dummy.scale.set(s, s * (0.8 + rand() * 0.9), s);
       dummy.updateMatrix();
       worldState.reedInst.setMatrixAt(instIdx, dummy.matrix);
-      tmpColor.setHex(
-        rand() < 0.65
-          ? REED_PALETTE[Math.floor(rand() * 2)]
-          : REED_PALETTE[2 + Math.floor(rand() * 4)]
-      );
+
+      const snow = getSnowFactor(wz);
+      if (rand() < snow) {
+        tmpColor.setHex(SNOW_REED_PALETTE[Math.floor(rand() * SNOW_REED_PALETTE.length)]);
+      } else {
+        tmpColor.setHex(
+          rand() < 0.65
+            ? REED_PALETTE[Math.floor(rand() * 2)]
+            : REED_PALETTE[2 + Math.floor(rand() * 4)]
+        );
+      }
       worldState.reedInst.setColorAt(instIdx, tmpColor);
     }
 
@@ -706,8 +829,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       } else {
         const side = rand() > 0.5 ? 1 : -1;
         let bankR = 0.5 + rand() * 18.0;
-        if (side === 1 && Math.abs(wz) < 12 && bankR < 9.5) {
-          bankR = 9.5 + rand() * 14.0;
+        if (isNearClearedZone(side, wz, bankR)) {
+          bankR = 11.5 + rand() * 14.0;
         }
         wx = cx + side * (hw + bankR);
         wy = terrainHeight(wx, wz) - 0.25;
@@ -720,6 +843,66 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       worldState.rockInst.setMatrixAt(instIdx, dummy.matrix);
+
+      const snow = getSnowFactor(wz);
+      if (rand() < snow) {
+        tmpColor.setHex(rand() < 0.5 ? 0xe2e8f0 : 0xcbd5e1);
+      } else {
+        tmpColor.setHex(0xffffff);
+      }
+      worldState.rockInst.setColorAt(instIdx, tmpColor);
+    }
+
+    // Ice Crystals (Snow Biome)
+    const crystalBaseIdx = chunk.slotIndex * CRYSTALS_PER_CHUNK;
+    for (let c = 0; c < CRYSTALS_PER_CHUNK; c++) {
+      const instIdx = crystalBaseIdx + c;
+      const side = rand() > 0.5 ? 1 : -1;
+      const wz = zStart - rand() * CHUNK_LEN;
+      const snow = getSnowFactor(wz);
+      if (snow < 0.2) {
+        dummy.position.set(0, -100, 0);
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        worldState.crystalInst.setMatrixAt(instIdx, dummy.matrix);
+        continue;
+      }
+      const hw = riverHalfWidth(wz);
+      let bankDist = 1.8 + rand() * 26.0;
+      if (isNearClearedZone(side, wz, bankDist)) bankDist = 12.0 + rand() * 18.0;
+      const wx = riverCenterX(wz) + side * (hw + bankDist);
+      const wy = terrainHeight(wx, wz) - 0.15;
+      const s = (0.7 + rand() * 1.2) * snow;
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
+      dummy.scale.set(s, s * (0.9 + rand() * 0.8), s);
+      dummy.updateMatrix();
+      worldState.crystalInst.setMatrixAt(instIdx, dummy.matrix);
+    }
+
+    // Floating Ice Chunks near shore (Snow Biome)
+    const floeBaseIdx = chunk.slotIndex * FLOES_PER_CHUNK;
+    for (let f = 0; f < FLOES_PER_CHUNK; f++) {
+      const instIdx = floeBaseIdx + f;
+      const side = rand() > 0.5 ? 1 : -1;
+      const wz = zStart - rand() * CHUNK_LEN;
+      const snow = getSnowFactor(wz);
+      if (snow < 0.25) {
+        dummy.position.set(0, -100, 0);
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        worldState.floeInst.setMatrixAt(instIdx, dummy.matrix);
+        continue;
+      }
+      const hw = riverHalfWidth(wz);
+      const wx = riverCenterX(wz) + side * (hw - 0.7 - rand() * 3.4);
+      const sx = (0.9 + rand() * 1.5) * snow;
+      const sz = (0.9 + rand() * 1.4) * snow;
+      dummy.position.set(wx, 0.04, wz);
+      dummy.rotation.set((rand() - 0.5) * 0.08, rand() * Math.PI * 2, (rand() - 0.5) * 0.08);
+      dummy.scale.set(sx, 0.22 * snow, sz);
+      dummy.updateMatrix();
+      worldState.floeInst.setMatrixAt(instIdx, dummy.matrix);
     }
 
     // Spirit Orbs
@@ -760,6 +943,9 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     worldState.reedInst.instanceMatrix.needsUpdate = true;
     if (worldState.reedInst.instanceColor) worldState.reedInst.instanceColor.needsUpdate = true;
     worldState.rockInst.instanceMatrix.needsUpdate = true;
+    if (worldState.rockInst.instanceColor) worldState.rockInst.instanceColor.needsUpdate = true;
+    worldState.crystalInst.instanceMatrix.needsUpdate = true;
+    worldState.floeInst.instanceMatrix.needsUpdate = true;
   }
 
   useEffect(() => {
@@ -771,7 +957,9 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.canopyBaseInst,
       worldState.canopyTopInst,
       worldState.reedInst,
-      worldState.rockInst
+      worldState.rockInst,
+      worldState.crystalInst,
+      worldState.floeInst
     );
     worldState.chunks.forEach((c) => wg.add(c.mesh));
 
@@ -908,6 +1096,25 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     }
     mAttr.needsUpdate = true;
 
+    // Falling Snow Particles in Snow Biome
+    const snowFactor = getSnowFactor(activeTarget.z);
+    resources.snowMat.opacity = snowFactor * 0.72;
+    if (snowFactor > 0.02) {
+      const sAttr = resources.snowGeo.attributes.position;
+      for (let i = 0; i < SNOW_COUNT; i++) {
+        const ss = resources.snowSeeds[i];
+        ss.y -= ss.speed * dt;
+        if (ss.y < 0) ss.y = 24;
+        sAttr.setXYZ(
+          i,
+          activeTarget.x + ss.dx + Math.sin(t * 1.1 + ss.phase) * 2.2,
+          (activeTarget.y || 0) - 4 + ss.y,
+          activeTarget.z + ss.dz + Math.cos(t * 0.9 + ss.phase) * 1.8
+        );
+      }
+      sAttr.needsUpdate = true;
+    }
+
     // Collect Spirit Orbs
     for (let i = worldState.activeOrbs.length - 1; i >= 0; i--) {
       const o = worldState.activeOrbs[i];
@@ -968,6 +1175,28 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       </mesh>
       <mesh ref={waterMeshRef} geometry={resources.waterGeo} material={resources.waterMat} />
       <points geometry={resources.moteGeo} material={resources.moteMat} frustumCulled={false} />
+      <points geometry={resources.snowGeo} material={resources.snowMat} frustumCulled={false} />
+
+      {/* Snowy Riverbank Outpost Docks */}
+      {SNOW_OUTPOST_ZS.map((oz, idx) => {
+        const ox = riverCenterX(oz) + riverHalfWidth(oz) + 3.2;
+        const oy = terrainHeight(ox, oz);
+        return (
+          <group key={`outpost-${idx}`} position={[ox, oy, oz]}>
+            <mesh position={[0, 0.08, 0]} material={resources.dockPostMat} receiveShadow castShadow>
+              <boxGeometry args={[7.0, 0.22, 6.4]} />
+            </mesh>
+            <mesh position={[-3.2, 1.35, -2.8]} material={resources.dockPostMat} castShadow>
+              <cylinderGeometry args={[0.07, 0.09, 2.6, 8]} />
+            </mesh>
+            <mesh position={[-3.2, 2.7, -2.8]}>
+              <sphereGeometry args={[0.2, 10, 10]} />
+              <meshBasicMaterial color={0x7dd3fc} />
+            </mesh>
+            <pointLight position={[-3.2, 2.7, -2.8]} color={0x38bdf8} intensity={1.8} distance={22} decay={1.8} />
+          </group>
+        );
+      })}
 
       {/* Wooden Mooring Dock on Right Riverbank (z = 0) */}
       <group position={[(DOCK_MIN_X + DOCK_MAX_X) * 0.5, 0, DOCK_Z]}>

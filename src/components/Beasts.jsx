@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { mulberry32, riverCenterX, riverHalfWidth, terrainHeight, getActiveTarget } from '../utils/worldMath.js';
+import { mulberry32, riverCenterX, riverHalfWidth, terrainHeight, getActiveTarget, getSnowFactor } from '../utils/worldMath.js';
 import { createTigerTexture } from '../utils/textures.js';
 
 const BEAST_SLOTS = 18;
@@ -139,6 +139,11 @@ export default function Beasts({ simRef }) {
       }
 
       const wz = an.baseZ + an.zLocal;
+      if (getSnowFactor(wz) > 0.72) {
+        an.group.visible = false;
+        continue;
+      }
+      an.group.visible = true;
       const wx = riverCenterX(wz) + an.side * (riverHalfWidth(wz) + an.bankOffset);
       const wy = terrainHeight(wx, wz);
 
