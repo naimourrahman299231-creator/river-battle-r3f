@@ -141,6 +141,27 @@ export function getActiveTarget(sim) {
   return sim.player;
 }
 
+export function getControlAxes(sim) {
+  const k = sim.keys || {};
+  const t = sim.touch || {};
+
+  const kbForward = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
+  const kbRight = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
+
+  let touchForward = t.joyY || 0;
+  if (t.gas) touchForward = Math.max(touchForward, 1);
+  if (t.brake) touchForward = Math.min(touchForward, -1);
+  const touchRight = t.joyX || 0;
+
+  const forward = THREE.MathUtils.clamp(kbForward + touchForward, -1, 1);
+  const right = THREE.MathUtils.clamp(kbRight + touchRight, -1, 1);
+  const steerLeft = -right;
+  const boost = !!(k.Space || k.ShiftLeft || k.ShiftRight || t.boost);
+  const sprint = !!(k.ShiftLeft || k.ShiftRight || t.boost);
+
+  return { forward, right, steerLeft, boost, sprint };
+}
+
 export function getInteractionPrompt(sim) {
   const mode = sim.controlMode;
   if (mode === CONTROL_MODES.ON_FOOT) {

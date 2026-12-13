@@ -11,6 +11,7 @@ export default function HUD({
   hud,
   started,
   hudHidden,
+  showTouchControls,
   toast,
   audioEnabled,
   onStart,
@@ -20,6 +21,7 @@ export default function HUD({
   onFire,
   onToggleAudio,
   onToggleHud,
+  onToggleTouchControls,
   lockReticleRef,
 }) {
   const hpPct = Math.max(0, Math.round((hud.hp / hud.maxHp) * 100));
@@ -117,13 +119,20 @@ export default function HUD({
           >
             Audio: {audioEnabled ? 'On' : 'Off'}
           </button>
+          <button
+            className={`pill-btn ${showTouchControls ? 'active' : ''}`}
+            onClick={onToggleTouchControls}
+            title="Toggle On-Screen Touch Controls"
+          >
+            Touch: {showTouchControls ? 'On' : 'Off'}
+          </button>
           <button className="pill-btn" onClick={onToggleHud} title="Hide HUD (H)">
             Cinema (H)
           </button>
         </div>
       )}
 
-      {!hudHidden && (
+      {!hudHidden && !showTouchControls && (
         <div className="controls-bar glass">
           {hud.mode === CONTROL_MODES.ON_FOOT && (
             <>

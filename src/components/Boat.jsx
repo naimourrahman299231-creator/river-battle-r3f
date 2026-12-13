@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
   CONTROL_MODES,
   SHORE_X0,
+  getControlAxes,
   riverCenterX,
   riverHalfWidth,
   sampleWaterHeight,
@@ -176,7 +177,6 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
     const t = sim.totalTime;
     const b = sim.boat;
     const stats = sim.stats;
-    const keys = sim.keys;
 
     if (stats.invulnTimer > 0) stats.invulnTimer -= dt;
     if (stats.damageFlash > 0) stats.damageFlash = Math.max(0, stats.damageFlash - dt * 2.6);
@@ -191,15 +191,13 @@ export default function Boat({ simRef, damageBoat, syncHud }) {
       let targetSpeed = 0;
 
       if (isSailing) {
-        if (keys.KeyA || keys.ArrowLeft) steerInput += 1;
-        if (keys.KeyD || keys.ArrowRight) steerInput -= 1;
-
-        const boostHeld = keys.Space || keys.ShiftLeft || keys.ShiftRight;
+        const axes = getControlAxes(sim);
+        steerInput = axes.steerLeft;
         targetSpeed = 0.22;
-        if (keys.KeyW || keys.ArrowUp) targetSpeed = 0.44;
-        if (keys.KeyS || keys.ArrowDown) targetSpeed = -0.09;
+        if (axes.forward > 0.05) targetSpeed = 0.22 + axes.forward * 0.22;
+        else if (axes.forward < -0.05) targetSpeed = 0.22 + axes.forward * 0.31;
 
-        if (boostHeld && b.windEnergy > 0.05) {
+        if (axes.boost && b.windEnergy > 0.05) {
           targetSpeed = 0.68;
           b.windEnergy = Math.max(0, b.windEnergy - dt * 0.34);
         } else {

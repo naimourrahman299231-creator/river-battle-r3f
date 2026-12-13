@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   CONTROL_MODES,
+  getControlAxes,
   riverCenterX,
   riverHalfWidth,
   riverTangentAngle,
@@ -113,7 +114,6 @@ export default function Bike({ simRef }) {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
     const bk = sim.bike;
-    const keys = sim.keys;
     const grp = bikeRef.current;
     if (!grp) return;
 
@@ -125,24 +125,23 @@ export default function Bike({ simRef }) {
     let boosting = false;
 
     if (canControl) {
-      if (keys.KeyW || keys.ArrowUp) throttle += 1;
-      if (keys.KeyS || keys.ArrowDown) throttle -= 1;
-      if (keys.KeyA || keys.ArrowLeft) steerInput += 1;
-      if (keys.KeyD || keys.ArrowRight) steerInput -= 1;
-      boosting = !!(keys.ShiftLeft || keys.ShiftRight) && throttle > 0;
+      const axes = getControlAxes(sim);
+      throttle = axes.forward;
+      steerInput = axes.steerLeft;
+      boosting = axes.sprint && throttle > 0.05;
     }
 
     // Acceleration, braking & coasting physics
-    const maxFwd = boosting ? 36.0 : 22.5;
+    const maxFwd = boosting ? 36.0 : 22.5 * Math.max(0.35, Math.abs(throttle));
     const maxRev = -8.0;
-    if (throttle > 0) {
-      const accel = boosting ? 32.0 : 20.0;
+    if (throttle > 0.05) {
+      const accel = (boosting ? 32.0 : 20.0) * throttle;
       bk.speed = Math.min(maxFwd, bk.speed + accel * dt);
       if (!boosting && bk.speed > maxFwd) {
         bk.speed = THREE.MathUtils.lerp(bk.speed, maxFwd, 1 - Math.exp(-dt * 4));
       }
-    } else if (throttle < 0) {
-      const decel = bk.speed > 0.5 ? 36.0 : 14.0;
+    } else if (throttle < -0.05) {
+      const decel = (bk.speed > 0.5 ? 36.0 : 14.0) * -throttle;
       bk.speed = Math.max(maxRev, bk.speed - decel * dt);
     } else {
       const drag = isDriving ? 1.85 : 5.2;

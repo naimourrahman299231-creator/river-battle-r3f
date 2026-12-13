@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
   CAR_SPAWNS,
   CONTROL_MODES,
+  getControlAxes,
   getSnowFactor,
   riverCenterX,
   riverHalfWidth,
@@ -112,7 +113,6 @@ export default function SnowCar({ simRef }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
-    const keys = sim.keys;
     const isDrivingCar = sim.controlMode === CONTROL_MODES.DRIVING_CAR;
 
     let activeSpeedNorm = 0;
@@ -131,23 +131,22 @@ export default function SnowCar({ simRef }) {
       let boosting = false;
 
       if (canControl) {
-        if (keys.KeyW || keys.ArrowUp) throttle += 1;
-        if (keys.KeyS || keys.ArrowDown) throttle -= 1;
-        if (keys.KeyA || keys.ArrowLeft) steerInput += 1;
-        if (keys.KeyD || keys.ArrowRight) steerInput -= 1;
-        boosting = !!(keys.ShiftLeft || keys.ShiftRight) && throttle > 0;
+        const axes = getControlAxes(sim);
+        throttle = axes.forward;
+        steerInput = axes.steerLeft;
+        boosting = axes.sprint && throttle > 0.05;
       }
 
-      const maxFwd = boosting ? 41.0 : 25.5;
+      const maxFwd = boosting ? 41.0 : 25.5 * Math.max(0.35, Math.abs(throttle));
       const maxRev = -10.5;
-      if (throttle > 0) {
-        const accel = boosting ? 34.0 : 21.0;
+      if (throttle > 0.05) {
+        const accel = (boosting ? 34.0 : 21.0) * throttle;
         car.speed = Math.min(maxFwd, car.speed + accel * dt);
         if (!boosting && car.speed > maxFwd) {
           car.speed = THREE.MathUtils.lerp(car.speed, maxFwd, 1 - Math.exp(-dt * 4));
         }
-      } else if (throttle < 0) {
-        const decel = car.speed > 0.5 ? 38.0 : 16.0;
+      } else if (throttle < -0.05) {
+        const decel = (car.speed > 0.5 ? 38.0 : 16.0) * -throttle;
         car.speed = Math.max(maxRev, car.speed - decel * dt);
       } else {
         car.speed *= Math.exp(-dt * (isActive ? 2.1 : 5.5));

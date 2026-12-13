@@ -10,6 +10,7 @@ import Dragons from './components/Dragons.jsx';
 import Beasts from './components/Beasts.jsx';
 import CameraController from './components/CameraController.jsx';
 import HUD from './components/HUD.jsx';
+import MobileControls from './components/MobileControls.jsx';
 import {
   CAM_MODES,
   CAR_SPAWNS,
@@ -30,6 +31,15 @@ import {
 } from './utils/worldMath.js';
 import { soundEngine } from './utils/audio.js';
 
+function detectTouchCapable() {
+  if (typeof window === 'undefined') return false;
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.innerWidth <= 900
+  );
+}
+
 export default function App() {
   const autostart =
     typeof window !== 'undefined' && window.location.search.includes('autostart=1');
@@ -37,6 +47,8 @@ export default function App() {
   const [started, setStarted] = useState(autostart);
   const [hudHidden, setHudHidden] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [showTouchControls, setShowTouchControls] = useState(detectTouchCapable);
+  const userToggledTouchRef = useRef(false);
   const [toast, setToast] = useState('');
   const lockReticleRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -55,6 +67,13 @@ export default function App() {
     orbitZoom: 13.5,
     isDragging: false,
     keys: {},
+    touch: {
+      joyX: 0,
+      joyY: 0,
+      gas: false,
+      brake: false,
+      boost: false,
+    },
     activeRocks: [],
     lockReticleEl: null,
     player: {
@@ -134,6 +153,7 @@ export default function App() {
     speedKmh: 0,
     mode: CONTROL_MODES.ON_FOOT,
     interactionPrompt: 'Press [E] to Board Ship',
+    interactionAction: 'BOARD_SHIP',
     windEnergy: 1,
     damageFlash: 0,
     camMode: 0,
@@ -161,7 +181,7 @@ export default function App() {
     } else {
       speedKmh = Math.round(Math.abs(sim.player.speed) * 1.4);
     }
-    const { prompt } = getInteractionPrompt(sim);
+    const { prompt, action } = getInteractionPrompt(sim);
 
     setHud({
       hp: sim.stats.hp,
@@ -175,6 +195,7 @@ export default function App() {
       speedKmh,
       mode: sim.controlMode,
       interactionPrompt: prompt,
+      interactionAction: action,
       windEnergy: sim.boat.windEnergy,
       damageFlash: sim.stats.damageFlash,
       camMode: sim.camMode,
@@ -358,6 +379,11 @@ export default function App() {
     sim.activeCarIndex = 0;
     sim.hasMovedSinceStart = false;
     sim.orbitYaw = 0;
+    sim.touch.joyX = 0;
+    sim.touch.joyY = 0;
+    sim.touch.gas = false;
+    sim.touch.brake = false;
+    sim.touch.boost = false;
 
     sim.boat.x = SHORE_X0 - 2.6;
     sim.boat.z = 0;
@@ -418,8 +444,29 @@ export default function App() {
     return () => clearInterval(id);
   }, [syncHud]);
 
-  // Global keyboard & pointer controls
+  // Auto-detect touch/mobile viewport unless manually toggled
   useEffect(() => {
+    const onResize = () => {
+      if (!userToggledTouchRef.current) {
+        setShowTouchControls(detectTouchCapable());
+      }
+    };
+    const onFirstTouch = () => {
+      if (!userToggledTouchRef.current) {
+        setShowTouchControls(true);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('touchstart', onFirstTouch, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('touchstart', onFirstTouch);
+    };
+  }, []);
+
+  // Global keyboard & pointer controls (supports both mouse and touch camera orbit)
+  useEffect(() => {
+    let activeCamPointerId = null;
     let dragDist = 0;
     let lastX = 0;
     let lastY = 0;
@@ -439,16 +486,19 @@ export default function App() {
       simRef.current.keys[e.code] = false;
     };
 
-    const onMouseDown = (e) => {
-      if (e.button !== 0 || e.target.tagName !== 'CANVAS') return;
+    const onPointerDown = (e) => {
+      if (e.target.tagName !== 'CANVAS') return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (activeCamPointerId !== null) return;
+      activeCamPointerId = e.pointerId;
       simRef.current.isDragging = true;
       dragDist = 0;
       lastX = e.clientX;
       lastY = e.clientY;
     };
 
-    const onMouseMove = (e) => {
-      if (!simRef.current.isDragging) return;
+    const onPointerMove = (e) => {
+      if (!simRef.current.isDragging || e.pointerId !== activeCamPointerId) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       dragDist += Math.hypot(dx, dy);
@@ -463,17 +513,19 @@ export default function App() {
       lastY = e.clientY;
     };
 
-    const onMouseUp = (e) => {
+    const onPointerUp = (e) => {
+      if (e.pointerId !== activeCamPointerId) return;
       if (
         simRef.current.isDragging &&
-        e.button === 0 &&
-        dragDist < 6 &&
+        (e.pointerType !== 'mouse' || e.button === 0) &&
+        dragDist < 8 &&
         e.target.tagName === 'CANVAS' &&
         started &&
         simRef.current.controlMode === CONTROL_MODES.SAILING
       ) {
         simRef.current.fireMissile?.();
       }
+      activeCamPointerId = null;
       simRef.current.isDragging = false;
     };
 
@@ -487,16 +539,18 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('wheel', onWheel, { passive: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('wheel', onWheel);
     };
   }, [started, handleInteract, cycleCam, cycleTod, toggleAudio]);
@@ -533,6 +587,7 @@ export default function App() {
         hud={hud}
         started={started}
         hudHidden={hudHidden}
+        showTouchControls={showTouchControls}
         toast={toast}
         audioEnabled={audioEnabled}
         onStart={handleStart}
@@ -542,8 +597,21 @@ export default function App() {
         onFire={() => simRef.current.fireMissile?.()}
         onToggleAudio={() => toggleAudio()}
         onToggleHud={() => setHudHidden((prev) => !prev)}
+        onToggleTouchControls={() => {
+          userToggledTouchRef.current = true;
+          setShowTouchControls((prev) => !prev);
+        }}
         lockReticleRef={lockReticleRef}
       />
+
+      {showTouchControls && started && !hud.isGameOver && !hudHidden && (
+        <MobileControls
+          simRef={simRef}
+          hud={hud}
+          onInteract={handleInteract}
+          onFire={() => simRef.current.fireMissile?.()}
+        />
+      )}
     </div>
   );
 }

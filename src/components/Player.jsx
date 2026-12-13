@@ -5,6 +5,7 @@ import {
   CONTROL_MODES,
   DOCK_Y,
   SHORE_X0,
+  getControlAxes,
   getGroundHeight,
   isWalkable,
   riverTangentAngle,
@@ -108,7 +109,6 @@ export default function Player({ simRef }) {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
     const p = sim.player;
-    const keys = sim.keys;
     const root = rootRef.current;
     if (!root) return;
 
@@ -118,16 +118,10 @@ export default function Player({ simRef }) {
     }
 
     if (mode === CONTROL_MODES.ON_FOOT) {
-      let inF = 0;
-      let inR = 0;
-      if (keys.KeyW || keys.ArrowUp) inF += 1;
-      if (keys.KeyS || keys.ArrowDown) inF -= 1;
-      if (keys.KeyD || keys.ArrowRight) inR += 1;
-      if (keys.KeyA || keys.ArrowLeft) inR -= 1;
-
-      const sprinting = !!(keys.ShiftLeft || keys.ShiftRight);
+      const { forward: inF, right: inR, sprint: sprinting } = getControlAxes(sim);
+      const inputMag = Math.min(1, Math.hypot(inF, inR));
       const hasInput =
-        sim.started && !sim.stats.isGameOver && !sim.stats.isDying && (inF !== 0 || inR !== 0);
+        sim.started && !sim.stats.isGameOver && !sim.stats.isDying && inputMag > 0.05;
 
       if (hasInput) {
         sim.hasMovedSinceStart = true;
@@ -147,7 +141,7 @@ export default function Player({ simRef }) {
         const dirX = moveX / moveLen;
         const dirZ = moveZ / moveLen;
 
-        const targetSpeed = sprinting ? 10.6 : 6.0;
+        const targetSpeed = (sprinting ? 10.6 : 6.0) * inputMag;
         p.speed = THREE.MathUtils.lerp(p.speed, targetSpeed, 1 - Math.exp(-dt * 12));
 
         const nx = p.x + dirX * p.speed * dt;
