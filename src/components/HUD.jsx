@@ -1,0 +1,186 @@
+import React from 'react';
+import { CAM_MODES, CAM_SHORT, TOD_PRESETS } from '../utils/worldMath.js';
+
+export default function HUD({
+  hud,
+  started,
+  hudHidden,
+  toast,
+  audioEnabled,
+  onStart,
+  onRestart,
+  onCycleCam,
+  onCycleTod,
+  onFire,
+  onToggleAudio,
+  onToggleHud,
+  lockReticleRef,
+}) {
+  const hpPct = Math.max(0, Math.round((hud.hp / hud.maxHp) * 100));
+  const hpGradient =
+    hpPct > 55
+      ? 'linear-gradient(90deg, #10b981, #34d399)'
+      : hpPct > 25
+        ? 'linear-gradient(90deg, #f59e0b, #fbbf24)'
+        : 'linear-gradient(90deg, #dc2626, #f87171)';
+
+  return (
+    <>
+      <div
+        className="damage-vignette"
+        style={{ opacity: Math.min(0.85, hud.damageFlash * 0.85) }}
+      />
+
+      {!hudHidden && (
+        <div className="hud-panel glass">
+          <h1 className="hud-title">
+            <span className="hud-brand">Aetheria Warship</span>
+            <span className="score-badge">Score: {Math.floor(hud.score)}</span>
+          </h1>
+
+          <div className="bar-label">
+            <span>Hull Integrity</span>
+            <span>{hpPct}%</span>
+          </div>
+          <div className="bar-wrap">
+            <div
+              className="health-fill"
+              style={{ width: `${hpPct}%`, background: hpGradient }}
+            />
+          </div>
+
+          <div className="bar-label">
+            <span>Wind Surge</span>
+            <span>
+              Missiles: {hud.ammo} / {hud.maxAmmo}
+            </span>
+          </div>
+          <div className="bar-wrap" style={{ height: '6px', marginBottom: '8px' }}>
+            <div
+              className="wind-fill"
+              style={{ width: `${Math.round(hud.windEnergy * 100)}%` }}
+            />
+          </div>
+
+          <div className="stat-grid">
+            <div>
+              Dragons <span className="stat-val">{hud.dragonsSlain}</span>
+            </div>
+            <div>
+              Orbs <span className="stat-val">{hud.orbs}</span>
+            </div>
+            <div>
+              Distance <span className="stat-val">{Math.floor(hud.distance)} m</span>
+            </div>
+            <div>
+              Speed <span className="stat-val">{hud.speedKnots} kt</span>
+            </div>
+            <div>
+              Sky <span className="stat-val">{TOD_PRESETS[hud.todIndex].name}</span>
+            </div>
+            <div>
+              Camera <span className="stat-val">{CAM_SHORT[hud.camMode]}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!hudHidden && (
+        <div className="toolbar">
+          <button className="pill-btn" onClick={onCycleCam} title="Cycle Camera (C)">
+            Cam: {CAM_MODES[hud.camMode]}
+          </button>
+          <button className="pill-btn" onClick={onCycleTod} title="Cycle Sky (L)">
+            Sky: {TOD_PRESETS[hud.todIndex].name}
+          </button>
+          <button className="pill-btn" onClick={onFire} title="Fire Homing Missile (F / Click)">
+            Fire Missile (F)
+          </button>
+          <button
+            className={`pill-btn ${audioEnabled ? 'active' : ''}`}
+            onClick={onToggleAudio}
+            title="Toggle Audio (M)"
+          >
+            Audio: {audioEnabled ? 'On' : 'Off'}
+          </button>
+          <button className="pill-btn" onClick={onToggleHud} title="Hide HUD (H)">
+            Cinema (H)
+          </button>
+        </div>
+      )}
+
+      {!hudHidden && (
+        <div className="controls-bar glass">
+          <b>W/S</b> Sail &middot; <b>A/D</b> Steer &middot; <b>Space</b> Wind Surge &middot;{' '}
+          <b>F / Click</b> Fire Missile &middot; <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot;{' '}
+          <b>L</b> Sky &middot; <b>M</b> Audio
+        </div>
+      )}
+
+      <div ref={lockReticleRef} className="lock-reticle" style={{ display: 'none' }}>
+        <div className="ring" />
+        <div className="tag">DRAGON LOCK</div>
+      </div>
+
+      {toast && <div className="toast-pill glass">{toast}</div>}
+
+      {!started && (
+        <div className="modal-overlay">
+          <div className="modal-card glass">
+            <h2>Aetheria: Dragon River Warship</h2>
+            <p>
+              Command an armed wooden warship down an enchanted winding river.
+              Lock onto fire-breathing dragons with twin bow-mounted homing missiles,
+              watch tigers and lions roam the wild banks, and collect glowing Spirit Orbs
+              to repair your hull and reload munitions.
+            </p>
+            <button className="primary-btn" onClick={onStart}>
+              Set Sail &amp; Battle
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hud.isGameOver && (
+        <div className="modal-overlay">
+          <div
+            className="modal-card glass"
+            style={{ borderColor: 'rgba(248, 113, 113, 0.45)' }}
+          >
+            <h2
+              style={{
+                background: 'linear-gradient(90deg, #fca5a5, #fde047)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+              }}
+            >
+              Vessel Destroyed
+            </h2>
+            <p>{hud.deathReason || 'Your wooden warship succumbed to the perils of Aetheria River.'}</p>
+            <div className="go-stats">
+              <div className="go-box">
+                <span>Dragons Slain</span>
+                <strong>{hud.dragonsSlain}</strong>
+              </div>
+              <div className="go-box">
+                <span>Orbs Collected</span>
+                <strong>{hud.orbs}</strong>
+              </div>
+              <div className="go-box">
+                <span>Distance Sailed</span>
+                <strong>{Math.floor(hud.distance)} m</strong>
+              </div>
+              <div className="go-box">
+                <span>Final Score</span>
+                <strong>{Math.floor(hud.score)}</strong>
+              </div>
+            </div>
+            <button className="primary-btn" onClick={onRestart}>
+              Sail Again
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
