@@ -158,6 +158,7 @@ export default function Beasts({ simRef, damagePlayer, syncHud, notify }) {
         sim.emitExplosion?.(beast.x, beast.y + 1.0, beast.z, 42, 0.85);
         soundEngine.playExplosion(false);
         sim.stats.score += 150;
+        sim.stats.beastsHunted = (sim.stats.beastsHunted || 0) + 1;
         notify?.(`${beast.label} Defeated! +150 Score`);
         syncHud?.();
 
@@ -196,6 +197,7 @@ export default function Beasts({ simRef, damagePlayer, syncHud, notify }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
+    if (sim.paused) return;
     const t = sim.totalTime;
     const pool = poolRef.current;
     const active = getActiveTarget(sim);

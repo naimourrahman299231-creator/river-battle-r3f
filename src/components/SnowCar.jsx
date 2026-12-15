@@ -114,6 +114,7 @@ export default function SnowCar({ simRef }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
+    if (sim.paused) return;
     const isDrivingCar = sim.controlMode === CONTROL_MODES.DRIVING_CAR;
 
     let activeSpeedNorm = 0;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   DOCK_HALF_W,
   DOCK_MAX_X,
@@ -32,37 +33,40 @@ const TERRAIN_W = 420;
 const SEG_X = 88;
 const SEG_Z = 22;
 
-const TREES_PER_CHUNK = 175;
-const TOTAL_TREES = CHUNK_COUNT * TREES_PER_CHUNK;
-const REEDS_PER_CHUNK = 100;
-const TOTAL_REEDS = CHUNK_COUNT * REEDS_PER_CHUNK;
+const JUNGLE_TREES_PER_CHUNK = 115;
+const TOTAL_JUNGLE_TREES = CHUNK_COUNT * JUNGLE_TREES_PER_CHUNK;
+const PALMS_PER_CHUNK = 26;
+const TOTAL_PALMS = CHUNK_COUNT * PALMS_PER_CHUNK;
+const PINES_PER_CHUNK = 95;
+const TOTAL_PINES = CHUNK_COUNT * PINES_PER_CHUNK;
+const FERNS_PER_CHUNK = 110;
+const TOTAL_FERNS = CHUNK_COUNT * FERNS_PER_CHUNK;
 const ROCKS_PER_CHUNK = 14;
 const TOTAL_ROCKS = CHUNK_COUNT * ROCKS_PER_CHUNK;
 const CRYSTALS_PER_CHUNK = 18;
 const TOTAL_CRYSTALS = CHUNK_COUNT * CRYSTALS_PER_CHUNK;
 const FLOES_PER_CHUNK = 10;
 const TOTAL_FLOES = CHUNK_COUNT * FLOES_PER_CHUNK;
-const SNOW_COUNT = 420;
 
-const PINE_BASE_PALETTE = [0x1b4332, 0x14532d, 0x1e4d3b, 0x2d6a4f];
-const SNOW_CAP_PALETTE = [0xf8fafc, 0xe2e8f0, 0xf1f5f9, 0xe0f2fe];
-const SNOW_REED_PALETTE = [0xcbd5e1, 0xe2e8f0, 0x93c5fd, 0xbae6fd];
+const SNOW_COUNT = 420;
+const LEAF_COUNT = 220;
+const MOTE_COUNT = 260;
 
 const WATER_W = 700;
 const WATER_L = 700;
 const WATER_SEG_X = 160;
 const WATER_SEG_Z = 200;
 const MAX_RIPPLES = 10;
-const MOTE_COUNT = 200;
 
-const TREE_PALETTE = [
-  0x2d6a4f, 0x40916c, 0x52b788, 0x1b4332,
-  0x74c69d, 0x606c38, 0x84a98c,
-  0xf48fb1, 0xf06292,
-  0xf59e0b, 0xea580c,
-  0xa78bfa,
+const JUNGLE_EMERALD_PALETTE = [
+  0x1b4332, 0x2d6a4f, 0x40916c, 0x52b788,
+  0x4f772d, 0x606c38, 0x386641, 0x3a5a40, 0x6a994e,
 ];
-const REED_PALETTE = [0x4d7c0f, 0x65a30d, 0xfacc15, 0xf472b6, 0x38bdf8, 0xfb923c];
+const JUNGLE_ACCENT_PALETTE = [0x84a98c, 0xf59e0b, 0xea580c, 0xf472b6];
+const PINE_NEEDLE_PALETTE = [0x14532d, 0x1b4332, 0x1e4d3b, 0x22543d];
+const SNOW_CAP_PALETTE = [0xf8fafc, 0xe2e8f0, 0xf1f5f9, 0xe0f2fe];
+const FERN_JUNGLE_PALETTE = [0x3f6212, 0x4d7c0f, 0x65a30d, 0x15803d, 0x84cc16];
+const FERN_SNOW_PALETTE = [0xcbd5e1, 0xe2e8f0, 0x93c5fd, 0xbae6fd];
 
 function ruffleGeometry(geo, amount, seed) {
   const p = geo.attributes.position;
@@ -80,7 +84,176 @@ function ruffleGeometry(geo, amount, seed) {
   return geo;
 }
 
-function applyWindShader(mat, windUniforms, swayAmount, heightBias) {
+function buildPart(geo, tx = 0, ty = 0, tz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(tx, ty, tz),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(sx, sy, sz)
+  );
+  g.applyMatrix4(m);
+  return g;
+}
+
+function buildJungleTrunkGeo() {
+  const parts = [
+    // Root flare & lower twisted stem
+    buildPart(new THREE.CylinderGeometry(0.3, 0.52, 1.1, 8), 0, 0.55, 0, 0.03, 0, -0.04),
+    buildPart(new THREE.CylinderGeometry(0.22, 0.31, 1.85, 8), -0.05, 1.9, 0.03, -0.04, 0, 0.07),
+    buildPart(new THREE.CylinderGeometry(0.15, 0.22, 1.7, 7), 0.06, 3.45, -0.04, 0.05, 0, -0.08),
+    // 3 organic branch forks
+    buildPart(new THREE.CylinderGeometry(0.07, 0.13, 1.65, 6), 0.58, 4.15, 0.18, 0.15, 0, -0.58),
+    buildPart(new THREE.CylinderGeometry(0.065, 0.12, 1.55, 6), -0.52, 4.25, -0.35, -0.32, 0, 0.52),
+    buildPart(new THREE.CylinderGeometry(0.06, 0.11, 1.45, 6), -0.18, 4.55, 0.52, 0.45, 0, 0.18),
+  ];
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildJungleCanopyLowGeo() {
+  const parts = [
+    buildPart(ruffleGeometry(new THREE.SphereGeometry(1.55, 10, 8), 0.22, 301), 0.85, 4.55, 0.3, 0, 0, 0, 1.15, 0.72, 1.1),
+    buildPart(ruffleGeometry(new THREE.SphereGeometry(1.45, 10, 8), 0.22, 307), -0.82, 4.65, -0.45, 0, 0, 0, 1.1, 0.72, 1.05),
+    buildPart(ruffleGeometry(new THREE.SphereGeometry(1.35, 10, 8), 0.2, 313), -0.2, 4.95, 0.82, 0, 0, 0, 1.05, 0.75, 1.05),
+  ];
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildJungleCanopyTopGeo() {
+  const parts = [
+    buildPart(ruffleGeometry(new THREE.SphereGeometry(1.65, 11, 8), 0.2, 409), 0.08, 5.55, 0.05, 0, 0, 0, 1.18, 0.78, 1.12),
+    buildPart(ruffleGeometry(new THREE.SphereGeometry(1.05, 9, 7), 0.18, 419), -0.35, 6.25, -0.15, 0, 0, 0, 1.1, 0.75, 1.1),
+  ];
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildPalmTrunkGeo() {
+  const parts = [];
+  const segs = 6;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < segs; i++) {
+    const t = i / (segs - 1);
+    const tilt = 0.08 + t * 0.32;
+    const h = 0.92;
+    const rBot = THREE.MathUtils.lerp(0.24, 0.11, i / segs);
+    const rTop = THREE.MathUtils.lerp(0.21, 0.095, (i + 1) / segs);
+    const nx = cx + Math.sin(tilt) * h * 0.5;
+    const ny = cy + Math.cos(tilt) * h * 0.5;
+    parts.push(buildPart(new THREE.CylinderGeometry(rTop, rBot, h * 1.06, 7), nx, ny, 0, 0, 0, -tilt));
+    cx += Math.sin(tilt) * h;
+    cy += Math.cos(tilt) * h;
+  }
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return { geo: merged, crownX: cx, crownY: cy };
+}
+
+function buildPalmFrondGeo(crownX, crownY) {
+  const parts = [];
+  const frondCount = 7;
+  for (let i = 0; i < frondCount; i++) {
+    const angle = (i / frondCount) * Math.PI * 2 + 0.25;
+    const frondLen = 1.95;
+    // Two arched segments per palm frond
+    const inner = buildPart(
+      new THREE.ConeGeometry(0.28, frondLen * 0.55, 4),
+      0,
+      0.16,
+      0.55,
+      Math.PI * 0.38,
+      0,
+      0,
+      1.35,
+      1,
+      0.18
+    );
+    const outer = buildPart(
+      new THREE.ConeGeometry(0.22, frondLen * 0.65, 4),
+      0,
+      -0.06,
+      1.38,
+      Math.PI * 0.62,
+      0,
+      0,
+      1.25,
+      1,
+      0.15
+    );
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, angle, 0));
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(crownX, crownY, 0), q, new THREE.Vector3(1, 1, 1));
+    inner.applyMatrix4(m);
+    outer.applyMatrix4(m);
+    parts.push(inner, outer);
+  }
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildPineTrunkGeo() {
+  const g = new THREE.CylinderGeometry(0.11, 0.34, 5.4, 8);
+  g.translate(0, 2.7, 0);
+  return g;
+}
+
+function buildPineNeedlesGeo() {
+  const parts = [
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(1.9, 2.1, 9, 2), 0.12, 501), 0, 2.55, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(1.5, 1.9, 9, 2), 0.12, 503), 0, 3.75, 0, 0, 0.4, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(1.12, 1.65, 8, 2), 0.11, 509), 0, 4.85, 0, 0, 0.9, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(0.7, 1.35, 8, 2), 0.1, 521), 0, 5.85, 0, 0, 1.4, 0),
+  ];
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildPineSnowGeo() {
+  const parts = [
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(1.62, 1.15, 9, 2), 0.1, 601), 0, 3.02, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(1.26, 1.05, 9, 2), 0.1, 607), 0, 4.18, 0, 0, 0.4, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(0.92, 0.95, 8, 2), 0.1, 613), 0, 5.22, 0, 0, 0.9, 0),
+    buildPart(ruffleGeometry(new THREE.ConeGeometry(0.56, 0.88, 8, 2), 0.08, 619), 0, 6.12, 0, 0, 1.4, 0),
+  ];
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildFernGeo() {
+  const parts = [];
+  const blades = 6;
+  for (let i = 0; i < blades; i++) {
+    const angle = (i / blades) * Math.PI * 2 + (i % 2) * 0.18;
+    const tilt = 0.42 + (i % 3) * 0.15;
+    const blade = buildPart(
+      new THREE.ConeGeometry(0.16, 1.15, 4),
+      0,
+      0.42,
+      0.22,
+      tilt,
+      0,
+      0,
+      1.1,
+      1,
+      0.22
+    );
+    blade.applyMatrix4(new THREE.Matrix4().makeRotationY(angle));
+    parts.push(blade);
+  }
+  const merged = mergeGeometries(parts, false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function applyWindShader(mat, windUniforms, swayAmount, heightBias, swayFreq = 1.45) {
+  mat.customProgramCacheKey = () => `wind_${swayAmount}_${heightBias}_${swayFreq}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = windUniforms.uTime;
     shader.uniforms.uWindStrength = windUniforms.uWindStrength;
@@ -94,11 +267,12 @@ function applyWindShader(mat, windUniforms, swayAmount, heightBias) {
         #ifdef USE_INSTANCING
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         #endif
-        float leafFactor = smoothstep(${heightBias.toFixed(2)}, ${(heightBias + 1.8).toFixed(2)}, position.y + 1.0);
-        float phase = instOrigin.x * 0.14 + instOrigin.z * 0.11 + position.y * 0.4;
-        float gust = sin(uTime * 1.45 + phase) + 0.45 * cos(uTime * 2.8 + phase * 1.7);
+        float leafFactor = smoothstep(${heightBias.toFixed(2)}, ${(heightBias + 1.8).toFixed(2)}, position.y + 0.5);
+        float phase = instOrigin.x * 0.14 + instOrigin.z * 0.11 + position.y * 0.42;
+        float gust = sin(uTime * ${swayFreq.toFixed(2)} + phase) + 0.45 * cos(uTime * ${(swayFreq * 1.9).toFixed(2)} + phase * 1.7);
         transformed.x += gust * ${swayAmount.toFixed(3)} * leafFactor * uWindStrength;
-        transformed.z += cos(uTime * 1.2 + phase * 0.9) * ${(swayAmount * 0.55).toFixed(3)} * leafFactor * uWindStrength;
+        transformed.z += cos(uTime * ${(swayFreq * 0.85).toFixed(2)} + phase * 0.9) * ${(swayAmount * 0.6).toFixed(3)} * leafFactor * uWindStrength;
+        transformed.y += sin(uTime * ${(swayFreq * 1.3).toFixed(2)} + phase * 1.3) * ${(swayAmount * 0.18).toFixed(3)} * leafFactor * uWindStrength;
         `
       );
   };
@@ -420,12 +594,26 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
 
     const windUniforms = { uTime: { value: 0 }, uWindStrength: { value: 1.0 } };
 
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.36, 3.8, 8);
-    trunkGeo.translate(0, 1.9, 0);
+    // Multi-part Tree Geometries & Wind-Sway Materials
+    const jungleTrunkGeo = buildJungleTrunkGeo();
+    const jungleCanopyLowGeo = buildJungleCanopyLowGeo();
+    const jungleCanopyTopGeo = buildJungleCanopyTopGeo();
+    const { geo: palmTrunkGeo, crownX, crownY } = buildPalmTrunkGeo();
+    const palmFrondGeo = buildPalmFrondGeo(crownX, crownY);
+    const pineTrunkGeo = buildPineTrunkGeo();
+    const pineNeedlesGeo = buildPineNeedlesGeo();
+    const pineSnowGeo = buildPineSnowGeo();
+    const fernGeo = buildFernGeo();
+
     const trunkMat = new THREE.MeshStandardMaterial({
       map: barkTex,
       roughness: 0.92,
       color: 0xffffff,
+    });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({
+      map: barkTex,
+      roughness: 0.88,
+      color: 0xd6b48a,
     });
 
     const canopyMat = applyWindShader(
@@ -434,27 +622,64 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
         bumpMap: foliageTex,
         bumpScale: 0.14,
         color: 0xffffff,
-        roughness: 0.78,
+        roughness: 0.76,
       }),
       windUniforms,
-      0.24,
-      2.2
+      0.26,
+      3.1,
+      1.4
     );
 
-    const canopyBaseGeo = ruffleGeometry(new THREE.SphereGeometry(2.05, 11, 8), 0.18, 301);
-    canopyBaseGeo.scale(1.15, 0.85, 1.1);
-    canopyBaseGeo.translate(0, 4.15, 0);
-
-    const canopyTopGeo = ruffleGeometry(new THREE.ConeGeometry(1.55, 3.1, 10, 3), 0.14, 409);
-    canopyTopGeo.translate(0.15, 5.75, -0.1);
-
-    const reedGeo = new THREE.ConeGeometry(0.08, 1.35, 5);
-    reedGeo.translate(0, 0.65, 0);
-    const reedMat = applyWindShader(
-      new THREE.MeshStandardMaterial({ map: foliageTex, color: 0xffffff, roughness: 0.72 }),
+    const palmFrondMat = applyWindShader(
+      new THREE.MeshStandardMaterial({
+        map: foliageTex,
+        color: 0x65a30d,
+        roughness: 0.68,
+        side: THREE.DoubleSide,
+      }),
       windUniforms,
-      0.32,
-      0.0
+      0.34,
+      4.2,
+      1.75
+    );
+
+    const pineNeedlesMat = applyWindShader(
+      new THREE.MeshStandardMaterial({
+        map: foliageTex,
+        bumpMap: foliageTex,
+        bumpScale: 0.12,
+        color: 0xffffff,
+        roughness: 0.82,
+      }),
+      windUniforms,
+      0.16,
+      1.8,
+      1.25
+    );
+
+    const pineSnowMat = applyWindShader(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.55,
+        metalness: 0.04,
+      }),
+      windUniforms,
+      0.16,
+      1.8,
+      1.25
+    );
+
+    const fernMat = applyWindShader(
+      new THREE.MeshStandardMaterial({
+        map: foliageTex,
+        color: 0xffffff,
+        roughness: 0.72,
+        side: THREE.DoubleSide,
+      }),
+      windUniforms,
+      0.28,
+      0.12,
+      1.9
     );
 
     const rockGeo = new THREE.DodecahedronGeometry(1.35, 1);
@@ -480,22 +705,63 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       opacity: 0.78,
     });
 
+    // Night Fireflies among Jungle Trees
     const motePos = new Float32Array(MOTE_COUNT * 3);
-    const moteSeeds = Array.from({ length: MOTE_COUNT }, () => ({
-      dx: (Math.random() - 0.5) * 90,
-      y: 0.8 + Math.random() * 11,
-      dz: (Math.random() - 0.5) * 140,
-      phase: Math.random() * 6.28,
-    }));
+    const moteSeeds = Array.from({ length: MOTE_COUNT }, (_, i) => {
+      const side = i % 2 === 0 ? 1 : -1;
+      return {
+        side,
+        bankOff: 4 + Math.random() * 34,
+        hAbove: 0.8 + Math.random() * 6.2,
+        dz: (Math.random() - 0.5) * 145,
+        phase: Math.random() * 6.28,
+      };
+    });
     const moteGeo = new THREE.BufferGeometry();
     moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
     const moteMat = new THREE.PointsMaterial({
       map: softTex,
-      color: 0xfef08a,
-      size: 0.95,
+      color: 0xd9f99d,
+      size: 0.9,
       transparent: true,
       opacity: currentAtmo.fireflyAlpha,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    // Day/Sunset Drifting Falling Jungle Leaves
+    const leafPos = new Float32Array(LEAF_COUNT * 3);
+    const leafCol = new Float32Array(LEAF_COUNT * 3);
+    const leafColors = [
+      new THREE.Color(0x4d7c0f),
+      new THREE.Color(0x65a30d),
+      new THREE.Color(0xd97706),
+      new THREE.Color(0xeab308),
+      new THREE.Color(0x22c55e),
+    ];
+    const leafSeeds = Array.from({ length: LEAF_COUNT }, (_, i) => {
+      const c = leafColors[i % leafColors.length];
+      leafCol[i * 3] = c.r;
+      leafCol[i * 3 + 1] = c.g;
+      leafCol[i * 3 + 2] = c.b;
+      return {
+        side: i % 2 === 0 ? 1 : -1,
+        bankOff: 3.5 + Math.random() * 36,
+        y: Math.random() * 10,
+        dz: (Math.random() - 0.5) * 120,
+        speed: 0.65 + Math.random() * 0.9,
+        phase: Math.random() * 6.28,
+      };
+    });
+    const leafGeo = new THREE.BufferGeometry();
+    leafGeo.setAttribute('position', new THREE.BufferAttribute(leafPos, 3));
+    leafGeo.setAttribute('color', new THREE.BufferAttribute(leafCol, 3));
+    const leafMat = new THREE.PointsMaterial({
+      map: softTex,
+      size: 0.52,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
       depthWrite: false,
     });
 
@@ -567,13 +833,22 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       waterGeo,
       terrainMat,
       windUniforms,
-      trunkGeo,
+      jungleTrunkGeo,
+      jungleCanopyLowGeo,
+      jungleCanopyTopGeo,
+      palmTrunkGeo,
+      palmFrondGeo,
+      pineTrunkGeo,
+      pineNeedlesGeo,
+      pineSnowGeo,
+      fernGeo,
       trunkMat,
+      palmTrunkMat,
       canopyMat,
-      canopyBaseGeo,
-      canopyTopGeo,
-      reedGeo,
-      reedMat,
+      palmFrondMat,
+      pineNeedlesMat,
+      pineSnowMat,
+      fernMat,
       rockGeo,
       rockMat,
       orbGeo,
@@ -583,6 +858,9 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       moteGeo,
       moteMat,
       moteSeeds,
+      leafGeo,
+      leafMat,
+      leafSeeds,
       crystalGeo,
       crystalMat,
       floeGeo,
@@ -598,37 +876,26 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
 
   // Build InstancedMeshes & Chunk Pools Imperatively Once
   const worldState = useMemo(() => {
-    const trunkInst = new THREE.InstancedMesh(resources.trunkGeo, resources.trunkMat, TOTAL_TREES);
-    trunkInst.castShadow = true;
-    trunkInst.receiveShadow = true;
-    trunkInst.frustumCulled = false;
+    const makeInst = (geo, mat, count, cast = true, recv = true) => {
+      const m = new THREE.InstancedMesh(geo, mat, count);
+      m.castShadow = cast;
+      m.receiveShadow = recv;
+      m.frustumCulled = false;
+      return m;
+    };
 
-    const canopyBaseInst = new THREE.InstancedMesh(resources.canopyBaseGeo, resources.canopyMat, TOTAL_TREES);
-    canopyBaseInst.castShadow = true;
-    canopyBaseInst.receiveShadow = true;
-    canopyBaseInst.frustumCulled = false;
-
-    const canopyTopInst = new THREE.InstancedMesh(resources.canopyTopGeo, resources.canopyMat, TOTAL_TREES);
-    canopyTopInst.castShadow = true;
-    canopyTopInst.receiveShadow = true;
-    canopyTopInst.frustumCulled = false;
-
-    const reedInst = new THREE.InstancedMesh(resources.reedGeo, resources.reedMat, TOTAL_REEDS);
-    reedInst.receiveShadow = true;
-    reedInst.frustumCulled = false;
-
-    const rockInst = new THREE.InstancedMesh(resources.rockGeo, resources.rockMat, TOTAL_ROCKS);
-    rockInst.castShadow = true;
-    rockInst.receiveShadow = true;
-    rockInst.frustumCulled = false;
-
-    const crystalInst = new THREE.InstancedMesh(resources.crystalGeo, resources.crystalMat, TOTAL_CRYSTALS);
-    crystalInst.castShadow = true;
-    crystalInst.frustumCulled = false;
-
-    const floeInst = new THREE.InstancedMesh(resources.floeGeo, resources.floeMat, TOTAL_FLOES);
-    floeInst.receiveShadow = true;
-    floeInst.frustumCulled = false;
+    const jungleTrunkInst = makeInst(resources.jungleTrunkGeo, resources.trunkMat, TOTAL_JUNGLE_TREES);
+    const jungleCanopyLowInst = makeInst(resources.jungleCanopyLowGeo, resources.canopyMat, TOTAL_JUNGLE_TREES);
+    const jungleCanopyTopInst = makeInst(resources.jungleCanopyTopGeo, resources.canopyMat, TOTAL_JUNGLE_TREES);
+    const palmTrunkInst = makeInst(resources.palmTrunkGeo, resources.palmTrunkMat, TOTAL_PALMS);
+    const palmFrondInst = makeInst(resources.palmFrondGeo, resources.palmFrondMat, TOTAL_PALMS);
+    const pineTrunkInst = makeInst(resources.pineTrunkGeo, resources.trunkMat, TOTAL_PINES);
+    const pineNeedlesInst = makeInst(resources.pineNeedlesGeo, resources.pineNeedlesMat, TOTAL_PINES);
+    const pineSnowInst = makeInst(resources.pineSnowGeo, resources.pineSnowMat, TOTAL_PINES);
+    const fernInst = makeInst(resources.fernGeo, resources.fernMat, TOTAL_FERNS, false, true);
+    const rockInst = makeInst(resources.rockGeo, resources.rockMat, TOTAL_ROCKS);
+    const crystalInst = makeInst(resources.crystalGeo, resources.crystalMat, TOTAL_CRYSTALS, true, false);
+    const floeInst = makeInst(resources.floeGeo, resources.floeMat, TOTAL_FLOES, false, true);
 
     const chunks = [];
     for (let i = 0; i < CHUNK_COUNT; i++) {
@@ -644,10 +911,15 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     }
 
     return {
-      trunkInst,
-      canopyBaseInst,
-      canopyTopInst,
-      reedInst,
+      jungleTrunkInst,
+      jungleCanopyLowInst,
+      jungleCanopyTopInst,
+      palmTrunkInst,
+      palmFrondInst,
+      pineTrunkInst,
+      pineNeedlesInst,
+      pineSnowInst,
+      fernInst,
       rockInst,
       crystalInst,
       floeInst,
@@ -731,90 +1003,157 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       return false;
     };
 
-    // Trees
-    const treeBaseIdx = chunk.slotIndex * TREES_PER_CHUNK;
-    for (let t = 0; t < TREES_PER_CHUNK; t++) {
-      const instIdx = treeBaseIdx + t;
+    const hideInst = (inst, idx) => {
+      dummy.position.set(0, -150, 0);
+      dummy.scale.set(0, 0, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+    };
+
+    // 1. Tropical Jungle Canopy Trees
+    const jtBase = chunk.slotIndex * JUNGLE_TREES_PER_CHUNK;
+    for (let t = 0; t < JUNGLE_TREES_PER_CHUNK; t++) {
+      const instIdx = jtBase + t;
       const side = rand() > 0.5 ? 1 : -1;
       const wz = zStart - rand() * CHUNK_LEN;
+      const snow = getSnowFactor(wz);
       const hw = riverHalfWidth(wz);
-      let distFromBank = 3.4 + Math.pow(rand(), 0.72) * 105.0;
-      if (isNearClearedZone(side, wz, distFromBank)) {
-        distFromBank = 12.0 + rand() * 85.0;
+      let distFromBank = 4.0 + Math.pow(rand(), 0.72) * 102.0;
+      if (isNearClearedZone(side, wz, distFromBank)) distFromBank = 12.0 + rand() * 85.0;
+
+      if (rand() < snow * 0.95) {
+        hideInst(worldState.jungleTrunkInst, instIdx);
+        hideInst(worldState.jungleCanopyLowInst, instIdx);
+        hideInst(worldState.jungleCanopyTopInst, instIdx);
+        continue;
       }
+
       const wx = riverCenterX(wz) + side * (hw + distFromBank);
-      const wy = terrainHeight(wx, wz) - 0.15;
+      const wy = terrainHeight(wx, wz) - 0.12;
       const scale = 0.85 + rand() * 1.15;
 
       dummy.position.set(wx, wy, wz);
       dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
-      dummy.scale.set(scale, scale * (0.9 + rand() * 0.45), scale);
+      dummy.scale.set(scale, scale * (0.9 + rand() * 0.42), scale);
       dummy.updateMatrix();
 
-      landColliders.push({
-        x: wx,
-        z: wz,
-        radius: 0.38 * scale,
-        chunkSlot: chunk.slotIndex,
-      });
+      landColliders.push({ x: wx, z: wz, radius: 0.44 * scale, chunkSlot: chunk.slotIndex });
+      worldState.jungleTrunkInst.setMatrixAt(instIdx, dummy.matrix);
+      worldState.jungleCanopyLowInst.setMatrixAt(instIdx, dummy.matrix);
+      worldState.jungleCanopyTopInst.setMatrixAt(instIdx, dummy.matrix);
 
-      worldState.trunkInst.setMatrixAt(instIdx, dummy.matrix);
-      worldState.canopyBaseInst.setMatrixAt(instIdx, dummy.matrix);
-      worldState.canopyTopInst.setMatrixAt(instIdx, dummy.matrix);
-
-      const snow = getSnowFactor(wz);
-      if (rand() < snow) {
-        tmpColor.setHex(PINE_BASE_PALETTE[Math.floor(rand() * PINE_BASE_PALETTE.length)]);
-        worldState.canopyBaseInst.setColorAt(instIdx, tmpColor);
-        tmpColor.setHex(SNOW_CAP_PALETTE[Math.floor(rand() * SNOW_CAP_PALETTE.length)]);
-        worldState.canopyTopInst.setColorAt(instIdx, tmpColor);
-      } else {
-        const roll = rand();
-        let hex;
-        if (distFromBank < 26 && roll < 0.26) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
-        else if (roll < 0.12) hex = TREE_PALETTE[7 + Math.floor(rand() * 5)];
-        else hex = TREE_PALETTE[Math.floor(rand() * 7)];
-        tmpColor.setHex(hex);
-        worldState.canopyBaseInst.setColorAt(instIdx, tmpColor);
-        tmpColor.offsetHSL(0, 0.02, 0.06);
-        worldState.canopyTopInst.setColorAt(instIdx, tmpColor);
-      }
+      const roll = rand();
+      const hex =
+        distFromBank < 26 && roll < 0.18
+          ? JUNGLE_ACCENT_PALETTE[Math.floor(rand() * JUNGLE_ACCENT_PALETTE.length)]
+          : JUNGLE_EMERALD_PALETTE[Math.floor(rand() * JUNGLE_EMERALD_PALETTE.length)];
+      tmpColor.setHex(hex);
+      worldState.jungleCanopyLowInst.setColorAt(instIdx, tmpColor);
+      tmpColor.offsetHSL(0, 0.03, 0.07);
+      worldState.jungleCanopyTopInst.setColorAt(instIdx, tmpColor);
     }
 
-    // Reeds / Bushes
-    const reedBaseIdx = chunk.slotIndex * REEDS_PER_CHUNK;
-    for (let r = 0; r < REEDS_PER_CHUNK; r++) {
-      const instIdx = reedBaseIdx + r;
+    // 2. Curved Riverside Palm Trees (Jungle Banks)
+    const palmBase = chunk.slotIndex * PALMS_PER_CHUNK;
+    for (let p = 0; p < PALMS_PER_CHUNK; p++) {
+      const instIdx = palmBase + p;
+      const side = rand() > 0.5 ? 1 : -1;
+      const wz = zStart - rand() * CHUNK_LEN;
+      const snow = getSnowFactor(wz);
+      if (snow > 0.35) {
+        hideInst(worldState.palmTrunkInst, instIdx);
+        hideInst(worldState.palmFrondInst, instIdx);
+        continue;
+      }
+      const hw = riverHalfWidth(wz);
+      let bankOff = 1.6 + rand() * 8.5;
+      if (isNearClearedZone(side, wz, bankOff)) bankOff = 11.5 + rand() * 5.0;
+      const wx = riverCenterX(wz) + side * (hw + bankOff);
+      const wy = terrainHeight(wx, wz) - 0.1;
+      const scale = 0.85 + rand() * 0.65;
+      // Lean palms gently toward the river
+      const leanYaw = side > 0 ? Math.PI : 0;
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set(0, leanYaw + (rand() - 0.5) * 0.7, 0);
+      dummy.scale.set(scale, scale * (0.9 + rand() * 0.35), scale);
+      dummy.updateMatrix();
+
+      landColliders.push({ x: wx, z: wz, radius: 0.32 * scale, chunkSlot: chunk.slotIndex });
+      worldState.palmTrunkInst.setMatrixAt(instIdx, dummy.matrix);
+      worldState.palmFrondInst.setMatrixAt(instIdx, dummy.matrix);
+    }
+
+    // 3. Multi-Tiered Snow Conifer / Pine Trees
+    const pineBase = chunk.slotIndex * PINES_PER_CHUNK;
+    for (let p = 0; p < PINES_PER_CHUNK; p++) {
+      const instIdx = pineBase + p;
+      const side = rand() > 0.5 ? 1 : -1;
+      const wz = zStart - rand() * CHUNK_LEN;
+      const snow = getSnowFactor(wz);
+      const hw = riverHalfWidth(wz);
+      let distFromBank = 3.6 + Math.pow(rand(), 0.75) * 102.0;
+      if (isNearClearedZone(side, wz, distFromBank)) distFromBank = 12.0 + rand() * 85.0;
+
+      if (snow < 0.15 && distFromBank < 60) {
+        hideInst(worldState.pineTrunkInst, instIdx);
+        hideInst(worldState.pineNeedlesInst, instIdx);
+        hideInst(worldState.pineSnowInst, instIdx);
+        continue;
+      }
+
+      const wx = riverCenterX(wz) + side * (hw + distFromBank);
+      const wy = terrainHeight(wx, wz) - 0.14;
+      const scale = 0.85 + rand() * 1.1;
+
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set((rand() - 0.5) * 0.05, rand() * Math.PI * 2, (rand() - 0.5) * 0.05);
+      dummy.scale.set(scale, scale * (0.95 + rand() * 0.45), scale);
+      dummy.updateMatrix();
+
+      landColliders.push({ x: wx, z: wz, radius: 0.36 * scale, chunkSlot: chunk.slotIndex });
+      worldState.pineTrunkInst.setMatrixAt(instIdx, dummy.matrix);
+      worldState.pineNeedlesInst.setMatrixAt(instIdx, dummy.matrix);
+
+      if (snow > 0.18) {
+        worldState.pineSnowInst.setMatrixAt(instIdx, dummy.matrix);
+        tmpColor.setHex(SNOW_CAP_PALETTE[Math.floor(rand() * SNOW_CAP_PALETTE.length)]);
+        worldState.pineSnowInst.setColorAt(instIdx, tmpColor);
+      } else {
+        hideInst(worldState.pineSnowInst, instIdx);
+      }
+
+      tmpColor.setHex(PINE_NEEDLE_PALETTE[Math.floor(rand() * PINE_NEEDLE_PALETTE.length)]);
+      worldState.pineNeedlesInst.setColorAt(instIdx, tmpColor);
+    }
+
+    // 4. Dense Ground Ferns / Bushes
+    const fernBase = chunk.slotIndex * FERNS_PER_CHUNK;
+    for (let r = 0; r < FERNS_PER_CHUNK; r++) {
+      const instIdx = fernBase + r;
       const side = rand() > 0.5 ? 1 : -1;
       const wz = zStart - rand() * CHUNK_LEN;
       const hw = riverHalfWidth(wz);
-      let bankOff = -0.3 + rand() * 8.5;
-      if (isNearClearedZone(side, wz, bankOff)) {
-        bankOff = 9.5 + rand() * 5.0;
-      }
+      let bankOff = 0.3 + rand() * 16.0;
+      if (isNearClearedZone(side, wz, bankOff)) bankOff = 9.5 + rand() * 8.0;
       const wx = riverCenterX(wz) + side * (hw + bankOff);
-      const wy = Math.max(-0.2, terrainHeight(wx, wz) - 0.1);
-      const s = 0.75 + rand() * 0.85;
+      const wy = Math.max(-0.1, terrainHeight(wx, wz) - 0.08);
+      const s = 0.68 + rand() * 0.85;
       dummy.position.set(wx, wy, wz);
-      dummy.rotation.set((rand() - 0.5) * 0.15, rand() * Math.PI * 2, (rand() - 0.5) * 0.15);
-      dummy.scale.set(s, s * (0.8 + rand() * 0.9), s);
+      dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
+      dummy.scale.set(s, s * (0.85 + rand() * 0.65), s);
       dummy.updateMatrix();
-      worldState.reedInst.setMatrixAt(instIdx, dummy.matrix);
+      worldState.fernInst.setMatrixAt(instIdx, dummy.matrix);
 
       const snow = getSnowFactor(wz);
       if (rand() < snow) {
-        tmpColor.setHex(SNOW_REED_PALETTE[Math.floor(rand() * SNOW_REED_PALETTE.length)]);
+        tmpColor.setHex(FERN_SNOW_PALETTE[Math.floor(rand() * FERN_SNOW_PALETTE.length)]);
       } else {
-        tmpColor.setHex(
-          rand() < 0.65
-            ? REED_PALETTE[Math.floor(rand() * 2)]
-            : REED_PALETTE[2 + Math.floor(rand() * 4)]
-        );
+        tmpColor.setHex(FERN_JUNGLE_PALETTE[Math.floor(rand() * FERN_JUNGLE_PALETTE.length)]);
       }
-      worldState.reedInst.setColorAt(instIdx, tmpColor);
+      worldState.fernInst.setColorAt(instIdx, tmpColor);
     }
 
-    // Rocks
+    // 5. Rocks
     const rocks = simRef.current.activeRocks;
     for (let i = rocks.length - 1; i >= 0; i--) {
       if (rocks[i].chunkSlot === chunk.slotIndex) rocks.splice(i, 1);
@@ -842,9 +1181,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       } else {
         const side = rand() > 0.5 ? 1 : -1;
         let bankR = 0.5 + rand() * 18.0;
-        if (isNearClearedZone(side, wz, bankR)) {
-          bankR = 11.5 + rand() * 14.0;
-        }
+        if (isNearClearedZone(side, wz, bankR)) bankR = 11.5 + rand() * 14.0;
         wx = cx + side * (hw + bankR);
         wy = terrainHeight(wx, wz) - 0.25;
         sx = 0.8 + rand() * 1.4;
@@ -864,15 +1201,11 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.rockInst.setMatrixAt(instIdx, dummy.matrix);
 
       const snow = getSnowFactor(wz);
-      if (rand() < snow) {
-        tmpColor.setHex(rand() < 0.5 ? 0xe2e8f0 : 0xcbd5e1);
-      } else {
-        tmpColor.setHex(0xffffff);
-      }
+      tmpColor.setHex(rand() < snow ? (rand() < 0.5 ? 0xe2e8f0 : 0xcbd5e1) : 0xffffff);
       worldState.rockInst.setColorAt(instIdx, tmpColor);
     }
 
-    // Ice Crystals (Snow Biome)
+    // 6. Ice Crystals (Snow Biome)
     const crystalBaseIdx = chunk.slotIndex * CRYSTALS_PER_CHUNK;
     for (let c = 0; c < CRYSTALS_PER_CHUNK; c++) {
       const instIdx = crystalBaseIdx + c;
@@ -880,10 +1213,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wz = zStart - rand() * CHUNK_LEN;
       const snow = getSnowFactor(wz);
       if (snow < 0.2) {
-        dummy.position.set(0, -100, 0);
-        dummy.scale.set(0, 0, 0);
-        dummy.updateMatrix();
-        worldState.crystalInst.setMatrixAt(instIdx, dummy.matrix);
+        hideInst(worldState.crystalInst, instIdx);
         continue;
       }
       const hw = riverHalfWidth(wz);
@@ -892,12 +1222,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wx = riverCenterX(wz) + side * (hw + bankDist);
       const wy = terrainHeight(wx, wz) - 0.15;
       const s = (0.7 + rand() * 1.2) * snow;
-      landColliders.push({
-        x: wx,
-        z: wz,
-        radius: 0.42 * s,
-        chunkSlot: chunk.slotIndex,
-      });
+      landColliders.push({ x: wx, z: wz, radius: 0.42 * s, chunkSlot: chunk.slotIndex });
       dummy.position.set(wx, wy, wz);
       dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
       dummy.scale.set(s, s * (0.9 + rand() * 0.8), s);
@@ -905,7 +1230,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.crystalInst.setMatrixAt(instIdx, dummy.matrix);
     }
 
-    // Floating Ice Chunks near shore (Snow Biome)
+    // 7. Floating Ice Chunks
     const floeBaseIdx = chunk.slotIndex * FLOES_PER_CHUNK;
     for (let f = 0; f < FLOES_PER_CHUNK; f++) {
       const instIdx = floeBaseIdx + f;
@@ -913,10 +1238,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wz = zStart - rand() * CHUNK_LEN;
       const snow = getSnowFactor(wz);
       if (snow < 0.25) {
-        dummy.position.set(0, -100, 0);
-        dummy.scale.set(0, 0, 0);
-        dummy.updateMatrix();
-        worldState.floeInst.setMatrixAt(instIdx, dummy.matrix);
+        hideInst(worldState.floeInst, instIdx);
         continue;
       }
       const hw = riverHalfWidth(wz);
@@ -930,7 +1252,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.floeInst.setMatrixAt(instIdx, dummy.matrix);
     }
 
-    // Spirit Orbs
+    // 8. Spirit Orbs
     for (let i = worldState.activeOrbs.length - 1; i >= 0; i--) {
       if (worldState.activeOrbs[i].chunkSlot === chunk.slotIndex) {
         wg?.remove(worldState.activeOrbs[i].group);
@@ -960,17 +1282,23 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       }
     }
 
-    worldState.trunkInst.instanceMatrix.needsUpdate = true;
-    worldState.canopyBaseInst.instanceMatrix.needsUpdate = true;
-    worldState.canopyTopInst.instanceMatrix.needsUpdate = true;
-    if (worldState.canopyBaseInst.instanceColor) worldState.canopyBaseInst.instanceColor.needsUpdate = true;
-    if (worldState.canopyTopInst.instanceColor) worldState.canopyTopInst.instanceColor.needsUpdate = true;
-    worldState.reedInst.instanceMatrix.needsUpdate = true;
-    if (worldState.reedInst.instanceColor) worldState.reedInst.instanceColor.needsUpdate = true;
-    worldState.rockInst.instanceMatrix.needsUpdate = true;
-    if (worldState.rockInst.instanceColor) worldState.rockInst.instanceColor.needsUpdate = true;
-    worldState.crystalInst.instanceMatrix.needsUpdate = true;
-    worldState.floeInst.instanceMatrix.needsUpdate = true;
+    [
+      worldState.jungleTrunkInst,
+      worldState.jungleCanopyLowInst,
+      worldState.jungleCanopyTopInst,
+      worldState.palmTrunkInst,
+      worldState.palmFrondInst,
+      worldState.pineTrunkInst,
+      worldState.pineNeedlesInst,
+      worldState.pineSnowInst,
+      worldState.fernInst,
+      worldState.rockInst,
+      worldState.crystalInst,
+      worldState.floeInst,
+    ].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    });
   }
 
   useEffect(() => {
@@ -978,10 +1306,15 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     scene.fog = new THREE.FogExp2(resources.currentAtmo.fogColor.getHex(), resources.currentAtmo.fogDensity);
 
     wg.add(
-      worldState.trunkInst,
-      worldState.canopyBaseInst,
-      worldState.canopyTopInst,
-      worldState.reedInst,
+      worldState.jungleTrunkInst,
+      worldState.jungleCanopyLowInst,
+      worldState.jungleCanopyTopInst,
+      worldState.palmTrunkInst,
+      worldState.palmFrondInst,
+      worldState.pineTrunkInst,
+      worldState.pineNeedlesInst,
+      worldState.pineSnowInst,
+      worldState.fernInst,
       worldState.rockInst,
       worldState.crystalInst,
       worldState.floeInst
@@ -992,6 +1325,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       populateChunk(worldState.chunks[i], i - 1);
     }
     worldState.frontChunkIdx = CHUNK_COUNT - 2;
+    simRef.current.activeOrbs = worldState.activeOrbs;
 
     simRef.current.spawnRipple = (x, z, strength) => {
       const idx = worldState.rippleWriteIdx;
@@ -1073,7 +1407,6 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     );
     resources.waterUniforms.uBoatSpeed.value = Math.abs(sim.boat.speed);
     resources.windUniforms.uTime.value = t;
-    resources.moteMat.opacity = atmo.fireflyAlpha;
 
     if (skyDomeRef.current) skyDomeRef.current.position.set(activeTarget.x, 0, activeTarget.z);
     if (waterMeshRef.current) {
@@ -1107,22 +1440,47 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       worldState.frontChunkIdx = maxChunk;
     }
 
-    // Fireflies / sun motes
-    const mAttr = resources.moteGeo.attributes.position;
-    for (let i = 0; i < MOTE_COUNT; i++) {
-      const ms = resources.moteSeeds[i];
-      const mz = activeTarget.z + ms.dz;
-      mAttr.setXYZ(
-        i,
-        riverCenterX(mz) + ms.dx + Math.sin(t * 0.7 + ms.phase) * 1.8,
-        ms.y + Math.sin(t * 1.3 + ms.phase) * 0.65,
-        mz
-      );
+    const snowFactor = getSnowFactor(activeTarget.z);
+    const jungleFactor = Math.max(0, 1 - snowFactor);
+
+    // Glowing Floating Fireflies among Jungle Trees (bright in Night mode)
+    resources.moteMat.opacity = atmo.fireflyAlpha * (0.3 + 0.7 * jungleFactor);
+    if (resources.moteMat.opacity > 0.02) {
+      const mAttr = resources.moteGeo.attributes.position;
+      for (let i = 0; i < MOTE_COUNT; i++) {
+        const ms = resources.moteSeeds[i];
+        const mz = activeTarget.z + ms.dz;
+        const mx =
+          riverCenterX(mz) +
+          ms.side * (riverHalfWidth(mz) + ms.bankOff) +
+          Math.sin(t * 0.8 + ms.phase) * 1.9;
+        const my = terrainHeight(mx, mz) + ms.hAbove + Math.sin(t * 1.5 + ms.phase) * 0.7;
+        mAttr.setXYZ(i, mx, my, mz);
+      }
+      mAttr.needsUpdate = true;
     }
-    mAttr.needsUpdate = true;
+
+    // Subtle Drifting Falling Leaf Particles under Jungle Canopy (Day/Sunset)
+    const leafAlpha = jungleFactor * (1.0 - atmo.nightFactor * 0.85) * 0.75;
+    resources.leafMat.opacity = leafAlpha;
+    if (leafAlpha > 0.03) {
+      const lAttr = resources.leafGeo.attributes.position;
+      for (let i = 0; i < LEAF_COUNT; i++) {
+        const ls = resources.leafSeeds[i];
+        ls.y -= ls.speed * dt;
+        if (ls.y < 0.1) ls.y = 9.5;
+        const lz = activeTarget.z + ls.dz;
+        const lx =
+          riverCenterX(lz) +
+          ls.side * (riverHalfWidth(lz) + ls.bankOff) +
+          Math.sin(t * 1.2 + ls.phase) * 1.6;
+        const ly = terrainHeight(lx, lz) + ls.y;
+        lAttr.setXYZ(i, lx, ly, lz);
+      }
+      lAttr.needsUpdate = true;
+    }
 
     // Falling Snow Particles in Snow Biome
-    const snowFactor = getSnowFactor(activeTarget.z);
     resources.snowMat.opacity = snowFactor * 0.72;
     if (snowFactor > 0.02) {
       const sAttr = resources.snowGeo.attributes.position;
@@ -1139,6 +1497,8 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       }
       sAttr.needsUpdate = true;
     }
+
+    if (sim.paused) return;
 
     // Collect Spirit Orbs
     for (let i = worldState.activeOrbs.length - 1; i >= 0; i--) {
@@ -1200,6 +1560,7 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       </mesh>
       <mesh ref={waterMeshRef} geometry={resources.waterGeo} material={resources.waterMat} />
       <points geometry={resources.moteGeo} material={resources.moteMat} frustumCulled={false} />
+      <points geometry={resources.leafGeo} material={resources.leafMat} frustumCulled={false} />
       <points geometry={resources.snowGeo} material={resources.snowMat} frustumCulled={false} />
 
       {/* Snowy Riverbank Outpost Docks */}
@@ -1225,7 +1586,6 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
 
       {/* Wooden Mooring Dock on Right Riverbank (z = 0) */}
       <group position={[(DOCK_MIN_X + DOCK_MAX_X) * 0.5, 0, DOCK_Z]}>
-        {/* Main planked deck */}
         {Array.from({ length: 10 }).map((_, idx) => {
           const width = DOCK_MAX_X - DOCK_MIN_X;
           const pz = -DOCK_HALF_W + 0.2 + idx * ((DOCK_HALF_W * 2 - 0.4) / 9);
@@ -1241,7 +1601,6 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
             </mesh>
           );
         })}
-        {/* Stringers underneath */}
         {[-1.5, 0, 1.5].map((sz, idx) => (
           <mesh
             key={`str-${idx}`}
@@ -1252,7 +1611,6 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
             <boxGeometry args={[DOCK_MAX_X - DOCK_MIN_X - 0.1, 0.14, 0.16]} />
           </mesh>
         ))}
-        {/* Pilings & Mooring Bollards */}
         {[
           [-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, -DOCK_HALF_W + 0.22],
           [-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, DOCK_HALF_W - 0.22],
@@ -1272,19 +1630,16 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
             )}
           </group>
         ))}
-        {/* Dock Side Railings */}
         {[-DOCK_HALF_W + 0.14, DOCK_HALF_W - 0.14].map((rz, rIdx) => {
           const dockLen = DOCK_MAX_X - DOCK_MIN_X;
           return (
             <group key={`rail-${rIdx}`} position={[0, DOCK_Y, rz]}>
-              {/* Top & Mid horizontal rails */}
               <mesh position={[0, 0.72, 0]} material={resources.dockWoodMat} castShadow>
                 <boxGeometry args={[dockLen - 0.2, 0.08, 0.08]} />
               </mesh>
               <mesh position={[0, 0.38, 0]} material={resources.dockPostMat} castShadow>
                 <boxGeometry args={[dockLen - 0.2, 0.06, 0.06]} />
               </mesh>
-              {/* Railing vertical posts */}
               {[-dockLen * 0.45, 0, dockLen * 0.42].map((px, pIdx) => (
                 <mesh key={`rp-${pIdx}`} position={[px, 0.38, 0]} material={resources.dockPostMat} castShadow>
                   <boxGeometry args={[0.09, 0.76, 0.09]} />
@@ -1293,7 +1648,6 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
             </group>
           );
         })}
-        {/* Dock Lantern Post */}
         <group position={[-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, DOCK_Y, -DOCK_HALF_W + 0.22]}>
           <mesh position={[0, 1.3, 0]} material={resources.dockPostMat} castShadow>
             <cylinderGeometry args={[0.05, 0.07, 1.8, 8]} />

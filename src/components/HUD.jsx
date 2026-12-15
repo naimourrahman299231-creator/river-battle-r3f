@@ -10,17 +10,20 @@ import {
 export default function HUD({
   hud,
   started,
+  isPaused,
+  playerName,
   hudHidden,
   showTouchControls,
   toast,
   audioEnabled,
-  onStart,
   onRestart,
   onCycleCam,
   onCycleTod,
   onFire,
   onToggleAudio,
   onToggleHud,
+  onTogglePause,
+  onToggleMap,
   onToggleTouchControls,
   lockReticleRef,
 }) {
@@ -48,7 +51,10 @@ export default function HUD({
             </span>
           </h1>
           <div className="bar-label" style={{ marginBottom: '6px' }}>
-            <span>Score: <b style={{ color: '#fde047' }}>{Math.floor(hud.score)}</b></span>
+            <span>
+              <b style={{ color: '#e2e8f0' }}>{playerName || 'Captain'}</b> &middot; Score:{' '}
+              <b style={{ color: '#fde047' }}>{Math.floor(hud.score)}</b>
+            </span>
             <span>Mode: <b style={{ color: '#f8fafc' }}>{MODE_LABELS[hud.mode]}</b></span>
           </div>
 
@@ -115,7 +121,7 @@ export default function HUD({
           <button
             className={`pill-btn ${audioEnabled ? 'active' : ''}`}
             onClick={onToggleAudio}
-            title="Toggle Audio (M)"
+            title="Toggle Audio (N)"
           >
             Audio: {audioEnabled ? 'On' : 'Off'}
           </button>
@@ -143,18 +149,31 @@ export default function HUD({
             </svg>
             <span>Touch: {showTouchControls ? 'On' : 'Off'}</span>
           </button>
+          <button className="pill-btn" onClick={onToggleMap} title="World Map (M)">
+            Map (M)
+          </button>
           <button className="pill-btn" onClick={onToggleHud} title="Hide HUD (H)">
             Cinema (H)
           </button>
+          {started && !hud.isGameOver && (
+            <button
+              className={`pill-btn ${isPaused ? 'active' : ''}`}
+              onClick={onTogglePause}
+              title="Menu / Pause (ESC)"
+              style={{ borderColor: 'rgba(250, 204, 21, 0.55)', color: '#fef08a' }}
+            >
+              MENU / PAUSE (ESC)
+            </button>
+          )}
         </div>
       )}
 
-      {!hudHidden && !showTouchControls && (
+      {!hudHidden && started && !isPaused && !showTouchControls && (
         <div className="controls-bar glass">
           {hud.mode === CONTROL_MODES.ON_FOOT && (
             <>
               <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>Space</b> Jump &middot;{' '}
-              <b>F / Click</b> Shoot Bow &middot; <b>E</b> Enter &middot; <b>Mouse / Right-Drag</b> Orbit
+              <b>F / Click</b> Bow &middot; <b>E</b> Enter &middot; <b>M</b> Map &middot; <b>ESC</b> Pause
             </>
           )}
           {hud.mode === CONTROL_MODES.DRIVING_BIKE && (
@@ -188,22 +207,6 @@ export default function HUD({
       </div>
 
       {toast && <div className="toast-pill glass">{toast}</div>}
-
-      {!started && (
-        <div className="modal-overlay">
-          <div className="modal-card glass">
-            <h2>Aetheria: Dragon River Warship</h2>
-            <p>
-              Begin on the wooden dock beside your moored warship, off-road dirt bike, and 4x4 Snow
-              Buggy. Explore the lush Jungle and Snow &amp; Glacier biomes on foot or by vehicle,
-              then press <b>E</b> to board your warship and battle fire-breathing dragons!
-            </p>
-            <button className="primary-btn" onClick={onStart}>
-              Begin Adventure
-            </button>
-          </div>
-        </div>
-      )}
 
       {hud.isGameOver && (
         <div className="modal-overlay">

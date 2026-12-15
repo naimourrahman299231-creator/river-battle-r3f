@@ -114,6 +114,7 @@ export default function Bike({ simRef }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
+    if (sim.paused) return;
     const bk = sim.bike;
     const grp = bikeRef.current;
     if (!grp) return;

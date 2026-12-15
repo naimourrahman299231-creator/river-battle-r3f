@@ -93,6 +93,7 @@ export default function Birds({ simRef }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
+    if (sim.paused) return;
     const t = sim.totalTime;
     const active = getActiveTarget(sim);
     const birds = birdsRef.current;

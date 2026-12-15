@@ -179,9 +179,9 @@ export default function Arrows({ simRef }) {
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
-    if (cooldownRef.current > 0) cooldownRef.current -= dt;
-
     const sim = simRef.current;
+    if (sim.paused) return;
+    if (cooldownRef.current > 0) cooldownRef.current -= dt;
     const parent = groupRef.current;
     const arrows = arrowsRef.current;
     const beasts = sim.beasts || [];

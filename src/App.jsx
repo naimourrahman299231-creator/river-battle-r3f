@@ -13,6 +13,8 @@ import Birds from './components/Birds.jsx';
 import CameraController from './components/CameraController.jsx';
 import HUD from './components/HUD.jsx';
 import MobileControls from './components/MobileControls.jsx';
+import GameMenu, { getOutfitById, loadProfile, saveProfile } from './components/GameMenu.jsx';
+import MiniMap from './components/MiniMap.jsx';
 import {
   CAM_MODES,
   CAR_SPAWNS,
@@ -47,19 +49,25 @@ export default function App() {
     typeof window !== 'undefined' && window.location.search.includes('autostart=1');
 
   const [started, setStarted] = useState(autostart);
+  const [isPaused, setIsPaused] = useState(false);
+  const [fullMapOpen, setFullMapOpen] = useState(false);
+  const [profile, setProfile] = useState(loadProfile);
   const [hudHidden, setHudHidden] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [showTouchControls, setShowTouchControls] = useState(detectTouchCapable);
   const userToggledTouchRef = useRef(false);
+  const committedRunStatsRef = useRef({ dragons: 0, beasts: 0, orbs: 0, distance: 0 });
   const [toast, setToast] = useState('');
   const lockReticleRef = useRef(null);
   const toastTimerRef = useRef(null);
 
   const simRef = useRef({
     started: autostart,
+    paused: false,
     hasMovedSinceStart: false,
     totalTime: 0,
     lanternIntensity: 0.5,
+    outfit: getOutfitById(loadProfile().outfitId),
     controlMode: CONTROL_MODES.ON_FOOT,
     activeCarIndex: 0,
     camMode: 0,
@@ -135,6 +143,7 @@ export default function App() {
       maxAmmo: 12,
       score: 0,
       dragonsSlain: 0,
+      beastsHunted: 0,
       orbs: 0,
       distance: 0,
       invulnTimer: 0,
@@ -215,9 +224,50 @@ export default function App() {
     });
   }, []);
 
+  const commitCareerProgress = useCallback(() => {
+    const st = simRef.current.stats;
+    const prev = committedRunStatsRef.current;
+    const dDragons = Math.max(0, (st.dragonsSlain || 0) - prev.dragons);
+    const dBeasts = Math.max(0, (st.beastsHunted || 0) - prev.beasts);
+    const dOrbs = Math.max(0, (st.orbs || 0) - prev.orbs);
+    const dDist = Math.max(0, (st.distance || 0) - prev.distance);
+
+    committedRunStatsRef.current = {
+      dragons: st.dragonsSlain || 0,
+      beasts: st.beastsHunted || 0,
+      orbs: st.orbs || 0,
+      distance: st.distance || 0,
+    };
+
+    setProfile((curr) => {
+      const next = {
+        ...curr,
+        career: {
+          bestScore: Math.max(curr.career.bestScore, Math.floor(st.score || 0)),
+          dragonsSlain: curr.career.dragonsSlain + dDragons,
+          beastsHunted: curr.career.beastsHunted + dBeasts,
+          orbsCollected: curr.career.orbsCollected + dOrbs,
+          totalDistance: curr.career.totalDistance + dDist,
+        },
+      };
+      saveProfile(next);
+      return next;
+    });
+  }, []);
+
+  const exitLockIfAny = useCallback(() => {
+    if (document.pointerLockElement) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   const handleInteract = useCallback(() => {
     const sim = simRef.current;
-    if (!started || sim.stats.isDying || sim.stats.isGameOver) return;
+    if (!started || sim.paused || sim.stats.isDying || sim.stats.isGameOver) return;
     const hit = getInteractionPrompt(sim);
     const { action } = hit;
     if (!action) return;
@@ -346,10 +396,11 @@ export default function App() {
         sim.emitExplosion(sim.boat.x, 1.5, sim.boat.z, 85, 1.4);
         sim.spawnShockwave(sim.boat.x, 1.2, sim.boat.z, 0xf97316);
         soundEngine.playExplosion(true);
+        commitCareerProgress();
       }
       syncHud();
     },
-    [notify, syncHud]
+    [notify, syncHud, commitCareerProgress]
   );
 
   const damagePlayer = useCallback(
@@ -369,23 +420,18 @@ export default function App() {
         st.isGameOver = true;
         st.shakeIntensity = 1.6;
         st.deathReason = `Overpowered by a ${reason.replace(' Attack', '')} on the riverbank.`;
-        if (document.pointerLockElement) {
-          try {
-            document.exitPointerLock?.();
-          } catch {
-            // ignore
-          }
-        }
+        exitLockIfAny();
+        commitCareerProgress();
         soundEngine.playExplosion(false);
       }
       syncHud();
     },
-    [notify, syncHud]
+    [notify, syncHud, exitLockIfAny, commitCareerProgress]
   );
 
   const handleFire = useCallback(() => {
     const sim = simRef.current;
-    if (!started || sim.stats.isDying || sim.stats.isGameOver) return;
+    if (!started || sim.paused || sim.stats.isDying || sim.stats.isGameOver) return;
     if (sim.controlMode === CONTROL_MODES.SAILING) {
       sim.fireMissile?.();
     } else if (sim.controlMode === CONTROL_MODES.ON_FOOT) {
@@ -413,19 +459,24 @@ export default function App() {
   }, []);
 
   const handleStart = useCallback(() => {
+    setIsPaused(false);
+    setFullMapOpen(false);
     setStarted(true);
     toggleAudio(true);
     notify('Explore the bank, ride the bike, or press [E] to board your ship!');
   }, [toggleAudio, notify]);
 
   const handleRestart = useCallback(() => {
+    commitCareerProgress();
     const sim = simRef.current;
     sim.stats.hp = 100;
     sim.stats.ammo = 10;
     sim.stats.score = 0;
     sim.stats.dragonsSlain = 0;
+    sim.stats.beastsHunted = 0;
     sim.stats.orbs = 0;
     sim.stats.distance = 0;
+    committedRunStatsRef.current = { dragons: 0, beasts: 0, orbs: 0, distance: 0 };
     sim.stats.invulnTimer = 0;
     sim.stats.shakeIntensity = 0;
     sim.stats.damageFlash = 0;
@@ -433,6 +484,8 @@ export default function App() {
     sim.stats.deathTimer = 0;
     sim.stats.isGameOver = false;
     sim.stats.deathReason = '';
+    setIsPaused(false);
+    setFullMapOpen(false);
 
     sim.controlMode = CONTROL_MODES.ON_FOOT;
     sim.activeCarIndex = 0;
@@ -502,7 +555,57 @@ export default function App() {
 
   useEffect(() => {
     simRef.current.started = started;
-  }, [started]);
+    simRef.current.paused = isPaused || fullMapOpen;
+    if (isPaused || fullMapOpen) {
+      soundEngine.updateBikeEngine(false, 0, false);
+    }
+  }, [started, isPaused, fullMapOpen]);
+
+  useEffect(() => {
+    simRef.current.outfit = getOutfitById(profile.outfitId);
+  }, [profile.outfitId]);
+
+  const handleChangeName = useCallback((name) => {
+    setProfile((curr) => {
+      const next = { ...curr, playerName: name };
+      saveProfile(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectOutfit = useCallback((outfitId) => {
+    simRef.current.outfit = getOutfitById(outfitId);
+    setProfile((curr) => {
+      const next = { ...curr, outfitId };
+      saveProfile(next);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    if (!started || simRef.current.stats.isGameOver) return;
+    exitLockIfAny();
+    commitCareerProgress();
+    setFullMapOpen(false);
+    setIsPaused((prev) => !prev);
+  }, [started, exitLockIfAny, commitCareerProgress]);
+
+  const handleToggleMap = useCallback(() => {
+    if (!started || simRef.current.stats.isGameOver || isPaused) return;
+    setFullMapOpen((prev) => {
+      const next = !prev;
+      if (next) exitLockIfAny();
+      return next;
+    });
+  }, [started, isPaused, exitLockIfAny]);
+
+  const handleQuitToProfile = useCallback(() => {
+    handleRestart();
+    setIsPaused(false);
+    setFullMapOpen(false);
+    setStarted(false);
+    exitLockIfAny();
+  }, [handleRestart, exitLockIfAny]);
 
   // Keep lock reticle DOM ref and 10Hz HUD refresh
   useEffect(() => {
@@ -550,15 +653,27 @@ export default function App() {
     };
 
     const onKeyDown = (e) => {
-      if (e.code === 'Space') e.preventDefault();
+      if (e.code === 'Space' && started && !isPaused && !fullMapOpen) e.preventDefault();
       simRef.current.keys[e.code] = true;
       if (e.repeat) return;
-      if (e.code === 'KeyE') handleInteract();
-      else if (e.code === 'KeyF') handleFire();
-      else if (e.code === 'KeyC') cycleCam();
-      else if (e.code === 'KeyL') cycleTod();
-      else if (e.code === 'KeyM') toggleAudio();
-      else if (e.code === 'KeyH') setHudHidden((prev) => !prev);
+      if (e.code === 'Escape') {
+        if (fullMapOpen) setFullMapOpen(false);
+        else handleTogglePause();
+      } else if (e.code === 'KeyM') {
+        handleToggleMap();
+      } else if (e.code === 'KeyE') {
+        handleInteract();
+      } else if (e.code === 'KeyF') {
+        handleFire();
+      } else if (e.code === 'KeyC') {
+        cycleCam();
+      } else if (e.code === 'KeyL') {
+        cycleTod();
+      } else if (e.code === 'KeyN') {
+        toggleAudio();
+      } else if (e.code === 'KeyH') {
+        setHudHidden((prev) => !prev);
+      }
     };
 
     const onKeyUp = (e) => {
@@ -566,6 +681,7 @@ export default function App() {
     };
 
     const onMouseMove = (e) => {
+      if (simRef.current.paused) return;
       const lockedEl = document.pointerLockElement;
       if (lockedEl && lockedEl.tagName === 'CANVAS') {
         applyOrbitDelta(e.movementX || 0, e.movementY || 0, 0.0032);
@@ -581,7 +697,7 @@ export default function App() {
     };
 
     const onPointerDown = (e) => {
-      if (e.target.tagName !== 'CANVAS') return;
+      if (e.target.tagName !== 'CANVAS' || simRef.current.paused) return;
       // Touch camera look: track touches anywhere on canvas (preferring right side when touch controls active)
       if (e.pointerType !== 'mouse') {
         if (activeCamPointerId !== null) return;
@@ -681,7 +797,18 @@ export default function App() {
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [started, handleInteract, handleFire, cycleCam, cycleTod, toggleAudio]);
+  }, [
+    started,
+    isPaused,
+    fullMapOpen,
+    handleInteract,
+    handleFire,
+    handleTogglePause,
+    handleToggleMap,
+    cycleCam,
+    cycleTod,
+    toggleAudio,
+  ]);
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
@@ -721,17 +848,20 @@ export default function App() {
       <HUD
         hud={hud}
         started={started}
+        isPaused={isPaused}
+        playerName={profile.playerName}
         hudHidden={hudHidden}
         showTouchControls={showTouchControls}
         toast={toast}
         audioEnabled={audioEnabled}
-        onStart={handleStart}
         onRestart={handleRestart}
         onCycleCam={cycleCam}
         onCycleTod={cycleTod}
         onFire={handleFire}
         onToggleAudio={() => toggleAudio()}
         onToggleHud={() => setHudHidden((prev) => !prev)}
+        onTogglePause={handleTogglePause}
+        onToggleMap={handleToggleMap}
         onToggleTouchControls={() => {
           userToggledTouchRef.current = true;
           setShowTouchControls((prev) => !prev);
@@ -739,7 +869,29 @@ export default function App() {
         lockReticleRef={lockReticleRef}
       />
 
-      {showTouchControls && started && !hud.isGameOver && !hudHidden && (
+      {started && !hud.isGameOver && !hudHidden && !isPaused && (
+        <MiniMap
+          simRef={simRef}
+          fullMapOpen={fullMapOpen}
+          onToggleFullMap={handleToggleMap}
+          compact={showTouchControls}
+        />
+      )}
+
+      {(!started || isPaused) && !hud.isGameOver && (
+        <GameMenu
+          mode={isPaused ? 'pause' : 'start'}
+          profile={profile}
+          onChangeName={handleChangeName}
+          onSelectOutfit={handleSelectOutfit}
+          onStart={handleStart}
+          onResume={() => setIsPaused(false)}
+          onRestart={handleRestart}
+          onQuitToProfile={handleQuitToProfile}
+        />
+      )}
+
+      {showTouchControls && started && !isPaused && !fullMapOpen && !hud.isGameOver && !hudHidden && (
         <MobileControls
           simRef={simRef}
           hud={hud}

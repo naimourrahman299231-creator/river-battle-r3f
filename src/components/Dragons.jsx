@@ -328,6 +328,7 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
       soundEngine.playMissileLaunch();
     };
 
+    simRef.current.dragons = st.dragons;
     simRef.current.emitParticle = emitParticle;
     simRef.current.emitExplosion = emitExplosion;
     simRef.current.spawnShockwave = spawnShockwave;
@@ -363,6 +364,7 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
+    if (sim.paused) return;
     const t = sim.totalTime;
     const st = stateRef.current;
     const parent = groupRef.current;
