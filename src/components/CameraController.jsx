@@ -9,6 +9,22 @@ import {
   riverTangentAngle,
 } from '../utils/worldMath.js';
 
+function preventTerrainClip(pivotX, pivotY, pivotZ, camX, camY, camZ, clearance = 0.6) {
+  let safeY = camY;
+  const steps = [0.35, 0.6, 0.82, 1.0];
+  for (let i = 0; i < steps.length; i++) {
+    const t = steps[i];
+    const sx = THREE.MathUtils.lerp(pivotX, camX, t);
+    const sy = THREE.MathUtils.lerp(pivotY, safeY, t);
+    const sz = THREE.MathUtils.lerp(pivotZ, camZ, t);
+    const minY = Math.max(0.1, getGroundHeight(sx, sz)) + clearance;
+    if (sy < minY) {
+      safeY += (minY - sy) / t;
+    }
+  }
+  return safeY;
+}
+
 export default function CameraController({ simRef }) {
   const { camera } = useThree();
 
@@ -32,23 +48,23 @@ export default function CameraController({ simRef }) {
     const mode = sim.controlMode;
     const stats = sim.stats;
     const lockedDragon = sim.getLockedDragon ? sim.getLockedDragon() : null;
+    const orbiting = sim.isDragging || sim.isPointerLocked;
 
     if (mode === CONTROL_MODES.SAILING) {
       const b = sim.boat;
       const fwdX = -Math.sin(b.yaw);
       const fwdZ = -Math.cos(b.yaw);
 
-      if (!sim.isDragging && sim.camMode === 0) sim.orbitYaw *= Math.exp(-dt * 1.6);
+      if (!orbiting && sim.camMode === 0) sim.orbitYaw *= Math.exp(-dt * 1.4);
 
       if (sim.camMode === 0) {
         const totalYaw = b.yaw + 0.18 + sim.orbitYaw;
         const dist = sim.orbitZoom + 2.5;
-        const height = 2.6 + Math.sin(sim.orbitPitch) * dist * 0.36;
-        desiredCamPos.set(
-          b.x + Math.sin(totalYaw) * dist,
-          Math.max(1.8, height),
-          b.z + Math.cos(totalYaw) * dist
-        );
+        const pitch = THREE.MathUtils.clamp(sim.orbitPitch, -0.1, 1.05);
+        const cx = b.x + Math.sin(totalYaw) * Math.cos(pitch) * dist;
+        const cz = b.z + Math.cos(totalYaw) * Math.cos(pitch) * dist;
+        const height = 2.6 + Math.sin(pitch) * dist * 0.48;
+        desiredCamPos.set(cx, Math.max(1.6, height), cz);
         desiredLookAt.set(b.x + fwdX * 18.0, 2.4, b.z + fwdZ * 18.0);
         camera.fov = THREE.MathUtils.lerp(camera.fov, 58 + Math.max(0, b.speed) * 16, 0.08);
       } else if (sim.camMode === 1) {
@@ -76,8 +92,8 @@ export default function CameraController({ simRef }) {
       const fwdZ = -Math.cos(bk.yaw);
       const speedNorm = THREE.MathUtils.clamp(Math.abs(bk.speed) / 36, 0, 1);
 
-      if (!sim.isDragging && Math.abs(bk.speed) > 1.5) {
-        sim.orbitYaw *= Math.exp(-dt * 2.4);
+      if (!orbiting && Math.abs(bk.speed) > 1.5) {
+        sim.orbitYaw *= Math.exp(-dt * 2.2);
       }
 
       if (sim.camMode === 2) {
@@ -87,11 +103,13 @@ export default function CameraController({ simRef }) {
       } else {
         const totalYaw = bk.yaw + sim.orbitYaw;
         const dist = THREE.MathUtils.clamp(sim.orbitZoom * 0.56, 4.8, 12.0) + speedNorm * 1.4;
-        const height = 2.0 + Math.sin(sim.orbitPitch) * dist * 0.45;
-        const cx = bk.x + Math.sin(totalYaw) * dist;
-        const cz = bk.z + Math.cos(totalYaw) * dist;
-        const minGroundY = getGroundHeight(cx, cz) + 0.75;
-        desiredCamPos.set(cx, Math.max(minGroundY, bk.y + height), cz);
+        const pitch = THREE.MathUtils.clamp(sim.orbitPitch, -0.25, 1.05);
+        const cosP = Math.cos(pitch);
+        const cx = bk.x + Math.sin(totalYaw) * cosP * dist;
+        const cz = bk.z + Math.cos(totalYaw) * cosP * dist;
+        const rawY = bk.y + 1.7 + Math.sin(pitch) * dist * 0.65;
+        const safeY = preventTerrainClip(bk.x, bk.y + 1.2, bk.z, cx, rawY, cz, 0.72);
+        desiredCamPos.set(cx, safeY, cz);
         desiredLookAt.set(
           bk.x + fwdX * (5.5 + speedNorm * 4.5),
           bk.y + 1.25,
@@ -106,8 +124,8 @@ export default function CameraController({ simRef }) {
         const fwdZ = -Math.cos(car.yaw);
         const speedNorm = THREE.MathUtils.clamp(Math.abs(car.speed) / 41, 0, 1);
 
-        if (!sim.isDragging && Math.abs(car.speed) > 1.5) {
-          sim.orbitYaw *= Math.exp(-dt * 2.4);
+        if (!orbiting && Math.abs(car.speed) > 1.5) {
+          sim.orbitYaw *= Math.exp(-dt * 2.2);
         }
 
         if (sim.camMode === 2) {
@@ -117,11 +135,13 @@ export default function CameraController({ simRef }) {
         } else {
           const totalYaw = car.yaw + sim.orbitYaw;
           const dist = THREE.MathUtils.clamp(sim.orbitZoom * 0.64, 6.0, 14.5) + speedNorm * 1.8;
-          const height = 2.4 + Math.sin(sim.orbitPitch) * dist * 0.42;
-          const cx = car.x + Math.sin(totalYaw) * dist;
-          const cz = car.z + Math.cos(totalYaw) * dist;
-          const minGroundY = getGroundHeight(cx, cz) + 0.85;
-          desiredCamPos.set(cx, Math.max(minGroundY, car.y + height), cz);
+          const pitch = THREE.MathUtils.clamp(sim.orbitPitch, -0.25, 1.05);
+          const cosP = Math.cos(pitch);
+          const cx = car.x + Math.sin(totalYaw) * cosP * dist;
+          const cz = car.z + Math.cos(totalYaw) * cosP * dist;
+          const rawY = car.y + 2.0 + Math.sin(pitch) * dist * 0.62;
+          const safeY = preventTerrainClip(car.x, car.y + 1.35, car.z, cx, rawY, cz, 0.85);
+          desiredCamPos.set(cx, safeY, cz);
           desiredLookAt.set(
             car.x + fwdX * (6.5 + speedNorm * 5.0),
             car.y + 1.35,
@@ -131,12 +151,12 @@ export default function CameraController({ simRef }) {
         }
       }
     } else {
-      // ON_FOOT
+      // ON_FOOT — GTA V 360° World-Space Orbit Follow Camera
       const p = sim.player;
       const fwdX = -Math.sin(p.yaw);
       const fwdZ = -Math.cos(p.yaw);
 
-      if (!sim.hasMovedSinceStart && sim.camMode === 0 && !sim.isDragging) {
+      if (!sim.hasMovedSinceStart && sim.camMode === 0 && !orbiting) {
         // Cinematic angled medium/close-up shot on the dock showing idle smoking
         const angle = p.yaw + 0.65;
         const dist = 2.85;
@@ -148,18 +168,24 @@ export default function CameraController({ simRef }) {
         desiredLookAt.set(p.x + 0.2, p.y + 1.15, p.z + 0.2);
         camera.fov = THREE.MathUtils.lerp(camera.fov, 50, 0.08);
       } else if (sim.camMode === 2) {
-        desiredCamPos.set(p.x + fwdX * 0.12, p.y + 1.55, p.z + fwdZ * 0.12);
+        desiredCamPos.set(p.x + fwdX * 0.14, p.y + 1.55, p.z + fwdZ * 0.14);
         desiredLookAt.set(p.x + fwdX * 14.0, p.y + 1.45, p.z + fwdZ * 14.0);
         camera.fov = THREE.MathUtils.lerp(camera.fov, 64, 0.1);
       } else {
-        const totalYaw = p.yaw + sim.orbitYaw;
-        const dist = THREE.MathUtils.clamp(sim.orbitZoom * 0.48, 3.8, 10.5);
-        const height = 1.85 + Math.sin(sim.orbitPitch) * dist * 0.45;
-        const cx = p.x + Math.sin(totalYaw) * dist;
-        const cz = p.z + Math.cos(totalYaw) * dist;
-        const minGroundY = getGroundHeight(cx, cz) + 0.65;
-        desiredCamPos.set(cx, Math.max(minGroundY, p.y + height), cz);
-        desiredLookAt.set(p.x + fwdX * 2.2, p.y + 1.25, p.z + fwdZ * 2.2);
+        const camYaw = sim.orbitYaw;
+        const camFwdX = -Math.sin(camYaw);
+        const camFwdZ = -Math.cos(camYaw);
+        const pitch = THREE.MathUtils.clamp(sim.orbitPitch, -0.32, 1.12);
+        const dist = THREE.MathUtils.clamp(sim.orbitZoom * 0.44, 3.6, 10.5);
+        const cosP = Math.cos(pitch);
+        const cx = p.x + Math.sin(camYaw) * cosP * dist;
+        const cz = p.z + Math.cos(camYaw) * cosP * dist;
+        const pivotY = p.y + 1.35;
+        const rawY = pivotY + 0.35 + Math.sin(pitch) * dist * 0.72;
+        const safeY = preventTerrainClip(p.x, pivotY, p.z, cx, rawY, cz, 0.58);
+
+        desiredCamPos.set(cx, safeY, cz);
+        desiredLookAt.set(p.x + camFwdX * 1.4, p.y + 1.28, p.z + camFwdZ * 1.4);
         camera.fov = THREE.MathUtils.lerp(camera.fov, p.isSprinting ? 62 : 58, 0.09);
       }
     }
@@ -174,7 +200,7 @@ export default function CameraController({ simRef }) {
       const sp = car ? Math.abs(car.speed) : 0;
       followRate = 9.0 + THREE.MathUtils.clamp(sp / 41, 0, 1) * 6.0;
     } else if (mode === CONTROL_MODES.ON_FOOT) {
-      followRate = !sim.hasMovedSinceStart ? 4.5 : 8.5;
+      followRate = !sim.hasMovedSinceStart ? 4.5 : orbiting ? 18.0 : 10.5;
     }
     const camSmooth = sim.camMode === 2 ? 0.38 : 1 - Math.exp(-dt * followRate);
     camPosSmooth.lerp(desiredCamPos, camSmooth);

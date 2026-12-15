@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
   CONTROL_MODES,
   getControlAxes,
+  resolveLandCollisions,
   riverCenterX,
   riverHalfWidth,
   riverTangentAngle,
@@ -187,6 +188,17 @@ export default function Bike({ simRef }) {
     } else if (absOffset > maxLandOffset) {
       nextX = rCenter + Math.sign(offset) * maxLandOffset;
       bk.speed *= 0.82;
+    }
+
+    // Collide against trees, rocks, dock railings, and parked vehicles
+    const [colX, colZ] = resolveLandCollisions(nextX, nextZ, 0.72, sim, {
+      ignoreBike: true,
+      playerY: bk.y,
+    });
+    if (Math.hypot(colX - nextX, colZ - nextZ) > 0.02) {
+      nextX = colX;
+      nextZ = colZ;
+      bk.speed *= 0.75;
     }
 
     if (isDriving && bk.speed > 0.2) {

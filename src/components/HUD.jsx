@@ -53,7 +53,7 @@ export default function HUD({
           </div>
 
           <div className="bar-label">
-            <span>Hull Integrity</span>
+            <span>{hud.mode === CONTROL_MODES.ON_FOOT ? 'Health' : 'Hull Integrity'}</span>
             <span>{hpPct}%</span>
           </div>
           <div className="bar-wrap">
@@ -123,8 +123,25 @@ export default function HUD({
             className={`pill-btn ${showTouchControls ? 'active' : ''}`}
             onClick={onToggleTouchControls}
             title="Toggle On-Screen Touch Controls"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            Touch: {showTouchControls ? 'On' : 'Off'}
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="6" width="20" height="12" rx="4" />
+              <path d="M6 12h4M8 10v4" />
+              <circle cx="15.5" cy="11" r="0.9" fill="currentColor" />
+              <circle cx="17.5" cy="13" r="0.9" fill="currentColor" />
+            </svg>
+            <span>Touch: {showTouchControls ? 'On' : 'Off'}</span>
           </button>
           <button className="pill-btn" onClick={onToggleHud} title="Hide HUD (H)">
             Cinema (H)
@@ -136,8 +153,8 @@ export default function HUD({
         <div className="controls-bar glass">
           {hud.mode === CONTROL_MODES.ON_FOOT && (
             <>
-              <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>E</b> Board / Ride &middot;{' '}
-              <b>Drag</b> Orbit &middot; <b>C</b> Cam &middot; <b>L</b> Sky &middot; <b>M</b> Audio
+              <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>Space</b> Jump &middot;{' '}
+              <b>F / Click</b> Shoot Bow &middot; <b>E</b> Enter &middot; <b>Mouse / Right-Drag</b> Orbit
             </>
           )}
           {hud.mode === CONTROL_MODES.DRIVING_BIKE && (
@@ -201,7 +218,7 @@ export default function HUD({
                 WebkitTextFillColor: 'transparent',
               }}
             >
-              Vessel Destroyed
+              {hud.mode === CONTROL_MODES.ON_FOOT ? 'Fallen in the Wild' : 'Vessel Destroyed'}
             </h2>
             <p>{hud.deathReason || 'Your wooden warship succumbed to the perils of Aetheria River.'}</p>
             <div className="go-stats">
@@ -214,7 +231,7 @@ export default function HUD({
                 <strong>{hud.orbs}</strong>
               </div>
               <div className="go-box">
-                <span>Distance Sailed</span>
+                <span>Distance Traveled</span>
                 <strong>{Math.floor(hud.distance)} m</strong>
               </div>
               <div className="go-box">
@@ -223,7 +240,7 @@ export default function HUD({
               </div>
             </div>
             <button className="primary-btn" onClick={onRestart}>
-              Sail Again
+              Play Again
             </button>
           </div>
         </div>

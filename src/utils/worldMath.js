@@ -119,8 +119,18 @@ export function isOnDock(x, z) {
 }
 
 export function getGroundHeight(x, z) {
-  const th = terrainHeight(x, z);
-  if (isOnDock(x, z)) return Math.max(th, DOCK_Y);
+  let th = terrainHeight(x, z);
+  if (isOnDock(x, z)) {
+    th = Math.max(th, DOCK_Y);
+  }
+  for (let i = 0; i < SNOW_OUTPOST_ZS.length; i++) {
+    const oz = SNOW_OUTPOST_ZS[i];
+    const ox = riverCenterX(oz) + riverHalfWidth(oz) + 3.2;
+    if (Math.abs(x - ox) <= 3.5 && Math.abs(z - oz) <= 3.2) {
+      const oy = terrainHeight(ox, oz) + 0.19;
+      if (oy > th) th = oy;
+    }
+  }
   return th;
 }
 
@@ -130,6 +140,135 @@ export function isWalkable(x, z) {
   const hw = riverHalfWidth(z);
   const d = Math.abs(x - cx) - hw;
   return d >= 0.35 && Math.abs(x - cx) <= 185;
+}
+
+function pushOutCircle(px, pz, radius, cx, cz, cRadius) {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const minDist = radius + cRadius;
+  const dSq = dx * dx + dz * dz;
+  if (dSq >= minDist * minDist) return [px, pz];
+  if (dSq < 1e-6) return [px + minDist, pz];
+  const d = Math.sqrt(dSq);
+  const push = minDist - d;
+  return [px + (dx / d) * push, pz + (dz / d) * push];
+}
+
+function pushOutSegment(px, pz, radius, ax, az, bx, bz, halfThick) {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const abLenSq = abx * abx + abz * abz || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / abLenSq));
+  const closestX = ax + abx * t;
+  const closestZ = az + abz * t;
+  return pushOutCircle(px, pz, radius, closestX, closestZ, halfThick);
+}
+
+function pushOutOBB(px, pz, radius, cx, cz, yaw, halfW, halfD) {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const dx = px - cx;
+  const dz = pz - cz;
+  // Local coordinates of box aligned with yaw
+  const lx = dx * cosY - dz * sinY;
+  const lz = dx * sinY + dz * cosY;
+
+  const clx = Math.max(-halfW, Math.min(halfW, lx));
+  const clz = Math.max(-halfD, Math.min(halfD, lz));
+
+  let diffX = lx - clx;
+  let diffZ = lz - clz;
+  const distSq = diffX * diffX + diffZ * diffZ;
+
+  if (distSq >= radius * radius) return [px, pz];
+
+  let pushLX = 0;
+  let pushLZ = 0;
+  if (distSq > 1e-6) {
+    const dist = Math.sqrt(distSq);
+    const push = radius - dist;
+    pushLX = (diffX / dist) * push;
+    pushLZ = (diffZ / dist) * push;
+  } else {
+    // Center is inside box: push out along nearest face
+    const penX = halfW - Math.abs(lx);
+    const penZ = halfD - Math.abs(lz);
+    if (penX < penZ) {
+      pushLX = (lx >= 0 ? 1 : -1) * (penX + radius);
+    } else {
+      pushLZ = (lz >= 0 ? 1 : -1) * (penZ + radius);
+    }
+  }
+
+  const worldPushX = pushLX * cosY + pushLZ * sinY;
+  const worldPushZ = -pushLX * sinY + pushLZ * cosY;
+  return [px + worldPushX, pz + worldPushZ];
+}
+
+export function resolveLandCollisions(x, z, radius, sim, options = {}) {
+  let rx = x;
+  let rz = z;
+  const {
+    ignoreBike = false,
+    ignoreCarIdx = -1,
+    ignoreDockRailings = false,
+    playerY = 0,
+  } = options;
+
+  // 1. Trees, land rocks, and ice crystals from active chunks
+  const colliders = sim?.landColliders;
+  if (colliders) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (Math.abs(rx - c.x) > 4.5 || Math.abs(rz - c.z) > 4.5) continue;
+      [rx, rz] = pushOutCircle(rx, rz, radius, c.x, c.z, c.radius);
+    }
+  }
+
+  // 2. Wooden dock railings & lantern post (allow jumping over railings if high enough)
+  if (!ignoreDockRailings && playerY < DOCK_Y + 0.92) {
+    const railZTop = DOCK_Z - DOCK_HALF_W + 0.14;
+    const railZBot = DOCK_Z + DOCK_HALF_W - 0.14;
+    [rx, rz] = pushOutSegment(rx, rz, radius, DOCK_MIN_X + 0.12, railZTop, DOCK_MAX_X - 0.12, railZTop, 0.12);
+    [rx, rz] = pushOutSegment(rx, rz, radius, DOCK_MIN_X + 0.12, railZBot, DOCK_MAX_X - 0.12, railZBot, 0.12);
+    // Lantern post at front-left corner of dock
+    const lanternX = DOCK_MIN_X + (DOCK_MAX_X - DOCK_MIN_X) * 0.05;
+    [rx, rz] = pushOutCircle(rx, rz, radius, lanternX, railZTop, 0.18);
+  }
+
+  // 3. Snow outpost lantern posts
+  for (let i = 0; i < SNOW_OUTPOST_ZS.length; i++) {
+    const oz = SNOW_OUTPOST_ZS[i];
+    const ox = riverCenterX(oz) + riverHalfWidth(oz) + 3.2;
+    if (Math.abs(rz - oz) < 8) {
+      [rx, rz] = pushOutCircle(rx, rz, radius, ox - 3.2, oz - 2.8, 0.22);
+    }
+  }
+
+  // 4. Parked Motorbike
+  if (!ignoreBike && sim?.bike) {
+    [rx, rz] = pushOutOBB(rx, rz, radius, sim.bike.x, sim.bike.z, sim.bike.yaw, 0.42, 0.98);
+  }
+
+  // 5. Parked 4x4 Snow Cars
+  if (sim?.cars) {
+    for (let i = 0; i < sim.cars.length; i++) {
+      if (i === ignoreCarIdx) continue;
+      const car = sim.cars[i];
+      if (Math.abs(rx - car.x) > 5.5 || Math.abs(rz - car.z) > 5.5) continue;
+      [rx, rz] = pushOutOBB(rx, rz, radius, car.x, car.z, car.yaw, 1.08, 1.9);
+    }
+  }
+
+  // 6. Moored Warship hull (when on foot / vehicles)
+  if (sim?.boat) {
+    const b = sim.boat;
+    if (Math.abs(rx - b.x) < 6.5 && Math.abs(rz - b.z) < 6.5) {
+      [rx, rz] = pushOutOBB(rx, rz, radius, b.x, b.z, b.yaw, 1.25, 2.85);
+    }
+  }
+
+  return [rx, rz];
 }
 
 export function getActiveTarget(sim) {
@@ -151,15 +290,19 @@ export function getControlAxes(sim) {
   let touchForward = t.joyY || 0;
   if (t.gas) touchForward = Math.max(touchForward, 1);
   if (t.brake) touchForward = Math.min(touchForward, -1);
-  const touchRight = t.joyX || 0;
+
+  let touchRight = t.joyX || 0;
+  if (t.right) touchRight = Math.max(touchRight, 1);
+  if (t.left) touchRight = Math.min(touchRight, -1);
 
   const forward = THREE.MathUtils.clamp(kbForward + touchForward, -1, 1);
   const right = THREE.MathUtils.clamp(kbRight + touchRight, -1, 1);
   const steerLeft = -right;
   const boost = !!(k.Space || k.ShiftLeft || k.ShiftRight || t.boost);
   const sprint = !!(k.ShiftLeft || k.ShiftRight || t.boost);
+  const jump = !!(k.Space || t.jump);
 
-  return { forward, right, steerLeft, boost, sprint };
+  return { forward, right, steerLeft, boost, sprint, jump };
 }
 
 export function getInteractionPrompt(sim) {

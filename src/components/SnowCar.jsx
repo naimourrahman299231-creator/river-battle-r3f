@@ -6,6 +6,7 @@ import {
   CONTROL_MODES,
   getControlAxes,
   getSnowFactor,
+  resolveLandCollisions,
   riverCenterX,
   riverHalfWidth,
   riverTangentAngle,
@@ -189,6 +190,18 @@ export default function SnowCar({ simRef }) {
       } else if (absOffset > maxLandOffset) {
         nextX = rCenter + Math.sign(offset) * maxLandOffset;
         car.speed *= 0.82;
+      }
+
+      if (isActive) {
+        const [colX, colZ] = resolveLandCollisions(nextX, nextZ, 1.35, sim, {
+          ignoreCarIdx: idx,
+          playerY: car.y,
+        });
+        if (Math.hypot(colX - nextX, colZ - nextZ) > 0.02) {
+          nextX = colX;
+          nextZ = colZ;
+          car.speed *= 0.72;
+        }
       }
 
       if (isActive && car.speed > 0.2) {

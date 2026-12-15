@@ -8,6 +8,8 @@ import SnowCar from './components/SnowCar.jsx';
 import Player from './components/Player.jsx';
 import Dragons from './components/Dragons.jsx';
 import Beasts from './components/Beasts.jsx';
+import Arrows from './components/Arrows.jsx';
+import Birds from './components/Birds.jsx';
 import CameraController from './components/CameraController.jsx';
 import HUD from './components/HUD.jsx';
 import MobileControls from './components/MobileControls.jsx';
@@ -62,28 +64,36 @@ export default function App() {
     activeCarIndex: 0,
     camMode: 0,
     todIndex: 0,
-    orbitYaw: 0,
+    orbitYaw: riverTangentAngle(0) + 0.5,
     orbitPitch: 0.24,
     orbitZoom: 13.5,
     isDragging: false,
+    isPointerLocked: false,
     keys: {},
     touch: {
       joyX: 0,
       joyY: 0,
+      left: false,
+      right: false,
       gas: false,
       brake: false,
       boost: false,
+      jump: false,
     },
     activeRocks: [],
+    landColliders: [],
     lockReticleEl: null,
     player: {
       x: SHORE_X0 + 0.3,
       y: DOCK_Y,
       z: 0.15,
+      vy: 0,
+      isGrounded: true,
       yaw: riverTangentAngle(0) + 0.5,
       speed: 0,
       isMoving: false,
       isSprinting: false,
+      bowShootTimer: 0,
     },
     bike: {
       x: BIKE_SPAWN_X,
@@ -238,10 +248,12 @@ export default function App() {
       }
       sim.player.yaw = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
       sim.player.speed = 0;
+      sim.player.vy = 0;
+      sim.player.isGrounded = true;
       b.speed = 0;
       b.steerVel = 0;
       sim.controlMode = CONTROL_MODES.ON_FOOT;
-      sim.orbitYaw = 0;
+      sim.orbitYaw = sim.player.yaw;
       soundEngine.playChime(440);
       notify('Disembarked onto the riverbank');
     } else if (action === 'RIDE_BIKE') {
@@ -270,7 +282,10 @@ export default function App() {
       sim.player.y = getGroundHeight(chosen[0], chosen[1]);
       sim.player.yaw = bk.yaw;
       sim.player.speed = 0;
+      sim.player.vy = 0;
+      sim.player.isGrounded = true;
       sim.controlMode = CONTROL_MODES.ON_FOOT;
+      sim.orbitYaw = sim.player.yaw;
       soundEngine.updateBikeEngine(false, 0, false);
       notify('Dismounted motorbike');
     } else if (action === 'DRIVE_CAR') {
@@ -300,7 +315,10 @@ export default function App() {
       sim.player.y = getGroundHeight(chosen[0], chosen[1]);
       sim.player.yaw = car.yaw;
       sim.player.speed = 0;
+      sim.player.vy = 0;
+      sim.player.isGrounded = true;
       sim.controlMode = CONTROL_MODES.ON_FOOT;
+      sim.orbitYaw = sim.player.yaw;
       soundEngine.updateBikeEngine(false, 0, false);
       notify('Exited Snow Car');
     }
@@ -333,6 +351,47 @@ export default function App() {
     },
     [notify, syncHud]
   );
+
+  const damagePlayer = useCallback(
+    (amount, reason) => {
+      const sim = simRef.current;
+      const st = sim.stats;
+      if (st.isDying || st.isGameOver || st.invulnTimer > 0) return;
+
+      st.hp = Math.max(0, st.hp - amount);
+      st.invulnTimer = 0.65;
+      st.shakeIntensity = Math.min(1.5, st.shakeIntensity + 0.7);
+      st.damageFlash = 1.0;
+      soundEngine.playArrowHit();
+      notify(`${reason} (-${amount}% Health)`);
+
+      if (st.hp <= 0) {
+        st.isGameOver = true;
+        st.shakeIntensity = 1.6;
+        st.deathReason = `Overpowered by a ${reason.replace(' Attack', '')} on the riverbank.`;
+        if (document.pointerLockElement) {
+          try {
+            document.exitPointerLock?.();
+          } catch {
+            // ignore
+          }
+        }
+        soundEngine.playExplosion(false);
+      }
+      syncHud();
+    },
+    [notify, syncHud]
+  );
+
+  const handleFire = useCallback(() => {
+    const sim = simRef.current;
+    if (!started || sim.stats.isDying || sim.stats.isGameOver) return;
+    if (sim.controlMode === CONTROL_MODES.SAILING) {
+      sim.fireMissile?.();
+    } else if (sim.controlMode === CONTROL_MODES.ON_FOOT) {
+      sim.fireArrow?.();
+    }
+  }, [started]);
 
   const cycleCam = useCallback(() => {
     const sim = simRef.current;
@@ -378,12 +437,16 @@ export default function App() {
     sim.controlMode = CONTROL_MODES.ON_FOOT;
     sim.activeCarIndex = 0;
     sim.hasMovedSinceStart = false;
-    sim.orbitYaw = 0;
+    sim.orbitYaw = riverTangentAngle(0) + 0.5;
+    sim.orbitPitch = 0.24;
     sim.touch.joyX = 0;
     sim.touch.joyY = 0;
+    sim.touch.left = false;
+    sim.touch.right = false;
     sim.touch.gas = false;
     sim.touch.brake = false;
     sim.touch.boost = false;
+    sim.touch.jump = false;
 
     sim.boat.x = SHORE_X0 - 2.6;
     sim.boat.z = 0;
@@ -395,8 +458,11 @@ export default function App() {
     sim.player.x = SHORE_X0 + 0.3;
     sim.player.z = 0.15;
     sim.player.y = DOCK_Y;
+    sim.player.vy = 0;
+    sim.player.isGrounded = true;
     sim.player.yaw = riverTangentAngle(0) + 0.5;
     sim.player.speed = 0;
+    sim.player.bowShootTimer = 0;
 
     sim.bike.x = BIKE_SPAWN_X;
     sim.bike.z = BIKE_SPAWN_Z;
@@ -429,6 +495,7 @@ export default function App() {
     sim.resetWorld?.();
     sim.resetDragons?.();
     sim.resetBeasts?.();
+    sim.resetArrows?.();
     syncHud();
     notify('New Adventure Begun!');
   }, [notify, syncHud]);
@@ -464,18 +531,30 @@ export default function App() {
     };
   }, []);
 
-  // Global keyboard & pointer controls (supports both mouse and touch camera orbit)
+  // Global keyboard & pointer controls (pointer lock, right/left drag fallback, right-side touch-drag)
   useEffect(() => {
     let activeCamPointerId = null;
+    let activePointerType = null;
     let dragDist = 0;
     let lastX = 0;
     let lastY = 0;
 
+    const applyOrbitDelta = (dx, dy, sensitivity = 0.005) => {
+      simRef.current.hasMovedSinceStart = true;
+      simRef.current.orbitYaw -= dx * sensitivity;
+      simRef.current.orbitPitch = THREE.MathUtils.clamp(
+        simRef.current.orbitPitch + dy * (sensitivity * 0.78),
+        -0.32,
+        1.12
+      );
+    };
+
     const onKeyDown = (e) => {
+      if (e.code === 'Space') e.preventDefault();
       simRef.current.keys[e.code] = true;
       if (e.repeat) return;
       if (e.code === 'KeyE') handleInteract();
-      else if (e.code === 'KeyF') simRef.current.fireMissile?.();
+      else if (e.code === 'KeyF') handleFire();
       else if (e.code === 'KeyC') cycleCam();
       else if (e.code === 'KeyL') cycleTod();
       else if (e.code === 'KeyM') toggleAudio();
@@ -486,11 +565,48 @@ export default function App() {
       simRef.current.keys[e.code] = false;
     };
 
+    const onMouseMove = (e) => {
+      const lockedEl = document.pointerLockElement;
+      if (lockedEl && lockedEl.tagName === 'CANVAS') {
+        applyOrbitDelta(e.movementX || 0, e.movementY || 0, 0.0032);
+      }
+    };
+
+    const onPointerLockChange = () => {
+      simRef.current.isPointerLocked = document.pointerLockElement?.tagName === 'CANVAS';
+    };
+
+    const onContextMenu = (e) => {
+      if (e.target.tagName === 'CANVAS') e.preventDefault();
+    };
+
     const onPointerDown = (e) => {
       if (e.target.tagName !== 'CANVAS') return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // Touch camera look: track touches anywhere on canvas (preferring right side when touch controls active)
+      if (e.pointerType !== 'mouse') {
+        if (activeCamPointerId !== null) return;
+        activeCamPointerId = e.pointerId;
+        activePointerType = e.pointerType;
+        simRef.current.isDragging = true;
+        dragDist = 0;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        return;
+      }
+
+      // Desktop mouse: if already pointer-locked, left click shoots immediately
+      if (document.pointerLockElement === e.target) {
+        if (e.button === 0 && started) {
+          handleFire();
+        }
+        return;
+      }
+
+      // Not pointer-locked: support both right-click drag fallback (button 2) and left-click drag/lock (button 0)
+      if (e.button !== 0 && e.button !== 2) return;
       if (activeCamPointerId !== null) return;
       activeCamPointerId = e.pointerId;
+      activePointerType = 'mouse';
       simRef.current.isDragging = true;
       dragDist = 0;
       lastX = e.clientX;
@@ -502,30 +618,36 @@ export default function App() {
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       dragDist += Math.hypot(dx, dy);
-      if (dragDist > 4) simRef.current.hasMovedSinceStart = true;
-      simRef.current.orbitYaw -= dx * 0.0055;
-      simRef.current.orbitPitch = THREE.MathUtils.clamp(
-        simRef.current.orbitPitch + dy * 0.004,
-        -0.05,
-        1.0
-      );
+      if (dragDist > 4) {
+        const sens = activePointerType === 'mouse' ? 0.0055 : 0.0062;
+        applyOrbitDelta(dx, dy, sens);
+      }
       lastX = e.clientX;
       lastY = e.clientY;
     };
 
     const onPointerUp = (e) => {
       if (e.pointerId !== activeCamPointerId) return;
-      if (
-        simRef.current.isDragging &&
-        (e.pointerType !== 'mouse' || e.button === 0) &&
-        dragDist < 8 &&
-        e.target.tagName === 'CANVAS' &&
-        started &&
-        simRef.current.controlMode === CONTROL_MODES.SAILING
-      ) {
-        simRef.current.fireMissile?.();
+      const wasClick = dragDist < 8 && e.target.tagName === 'CANVAS';
+      if (wasClick && started) {
+        if (e.pointerType === 'mouse' && e.button === 0) {
+          handleFire();
+          if (document.pointerLockElement !== e.target && e.target.requestPointerLock) {
+            try {
+              const maybePromise = e.target.requestPointerLock();
+              if (maybePromise && typeof maybePromise.catch === 'function') {
+                maybePromise.catch(() => {});
+              }
+            } catch {
+              // ignore pointer lock restrictions
+            }
+          }
+        } else if (e.pointerType !== 'mouse' && simRef.current.controlMode === CONTROL_MODES.SAILING) {
+          handleFire();
+        }
       }
       activeCamPointerId = null;
+      activePointerType = null;
       simRef.current.isDragging = false;
     };
 
@@ -539,6 +661,9 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -547,13 +672,16 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [started, handleInteract, cycleCam, cycleTod, toggleAudio]);
+  }, [started, handleInteract, handleFire, cycleCam, cycleTod, toggleAudio]);
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
@@ -579,7 +707,14 @@ export default function App() {
           syncHud={syncHud}
           notify={notify}
         />
-        <Beasts simRef={simRef} />
+        <Beasts
+          simRef={simRef}
+          damagePlayer={damagePlayer}
+          syncHud={syncHud}
+          notify={notify}
+        />
+        <Arrows simRef={simRef} />
+        <Birds simRef={simRef} />
         <CameraController simRef={simRef} />
       </Canvas>
 
@@ -594,7 +729,7 @@ export default function App() {
         onRestart={handleRestart}
         onCycleCam={cycleCam}
         onCycleTod={cycleTod}
-        onFire={() => simRef.current.fireMissile?.()}
+        onFire={handleFire}
         onToggleAudio={() => toggleAudio()}
         onToggleHud={() => setHudHidden((prev) => !prev)}
         onToggleTouchControls={() => {
@@ -609,7 +744,7 @@ export default function App() {
           simRef={simRef}
           hud={hud}
           onInteract={handleInteract}
-          onFire={() => simRef.current.fireMissile?.()}
+          onFire={handleFire}
         />
       )}
     </div>

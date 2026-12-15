@@ -716,6 +716,12 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     chunk.mesh.geometry.computeBoundingSphere();
 
     const rand = mulberry32(chunkIdx * 7919 + 17);
+    if (!simRef.current.landColliders) simRef.current.landColliders = [];
+    const landColliders = simRef.current.landColliders;
+    for (let i = landColliders.length - 1; i >= 0; i--) {
+      if (landColliders[i].chunkSlot === chunk.slotIndex) landColliders.splice(i, 1);
+    }
+
     const isNearClearedZone = (side, wz, dist) => {
       if (side !== 1 || dist >= 11.5) return false;
       if (Math.abs(wz) < 14) return true;
@@ -744,6 +750,13 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
       dummy.scale.set(scale, scale * (0.9 + rand() * 0.45), scale);
       dummy.updateMatrix();
+
+      landColliders.push({
+        x: wx,
+        z: wz,
+        radius: 0.38 * scale,
+        chunkSlot: chunk.slotIndex,
+      });
 
       worldState.trunkInst.setMatrixAt(instIdx, dummy.matrix);
       worldState.canopyBaseInst.setMatrixAt(instIdx, dummy.matrix);
@@ -837,6 +850,12 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
         sx = 0.8 + rand() * 1.4;
         sy = 0.55 + rand() * 0.9;
         sz = 0.8 + rand() * 1.4;
+        landColliders.push({
+          x: wx,
+          z: wz,
+          radius: 1.15 * Math.max(sx, sz),
+          chunkSlot: chunk.slotIndex,
+        });
       }
       dummy.position.set(wx, wy, wz);
       dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
@@ -873,6 +892,12 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
       const wx = riverCenterX(wz) + side * (hw + bankDist);
       const wy = terrainHeight(wx, wz) - 0.15;
       const s = (0.7 + rand() * 1.2) * snow;
+      landColliders.push({
+        x: wx,
+        z: wz,
+        radius: 0.42 * s,
+        chunkSlot: chunk.slotIndex,
+      });
       dummy.position.set(wx, wy, wz);
       dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
       dummy.scale.set(s, s * (0.9 + rand() * 0.8), s);
@@ -1247,6 +1272,27 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
             )}
           </group>
         ))}
+        {/* Dock Side Railings */}
+        {[-DOCK_HALF_W + 0.14, DOCK_HALF_W - 0.14].map((rz, rIdx) => {
+          const dockLen = DOCK_MAX_X - DOCK_MIN_X;
+          return (
+            <group key={`rail-${rIdx}`} position={[0, DOCK_Y, rz]}>
+              {/* Top & Mid horizontal rails */}
+              <mesh position={[0, 0.72, 0]} material={resources.dockWoodMat} castShadow>
+                <boxGeometry args={[dockLen - 0.2, 0.08, 0.08]} />
+              </mesh>
+              <mesh position={[0, 0.38, 0]} material={resources.dockPostMat} castShadow>
+                <boxGeometry args={[dockLen - 0.2, 0.06, 0.06]} />
+              </mesh>
+              {/* Railing vertical posts */}
+              {[-dockLen * 0.45, 0, dockLen * 0.42].map((px, pIdx) => (
+                <mesh key={`rp-${pIdx}`} position={[px, 0.38, 0]} material={resources.dockPostMat} castShadow>
+                  <boxGeometry args={[0.09, 0.76, 0.09]} />
+                </mesh>
+              ))}
+            </group>
+          );
+        })}
         {/* Dock Lantern Post */}
         <group position={[-(DOCK_MAX_X - DOCK_MIN_X) * 0.45, DOCK_Y, -DOCK_HALF_W + 0.22]}>
           <mesh position={[0, 1.3, 0]} material={resources.dockPostMat} castShadow>
