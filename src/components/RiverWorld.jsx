@@ -995,10 +995,13 @@ export default function RiverWorld({ simRef, syncHud, notify }) {
     }
 
     const isNearClearedZone = (side, wz, dist) => {
-      if (side !== 1 || dist >= 11.5) return false;
-      if (Math.abs(wz) < 14) return true;
+      // Riverhaven Dock & Market Plaza (right bank)
+      if (side === 1 && wz > -26 && wz < 20 && dist < 24) return true;
+      // Emerald Village & Grand Bridge Crossing (both banks)
+      if (wz > -112 && wz < -72 && dist < 24) return true;
+      // Snow Outpost Villages
       for (let oi = 0; oi < SNOW_OUTPOST_ZS.length; oi++) {
-        if (Math.abs(wz - SNOW_OUTPOST_ZS[oi]) < 11) return true;
+        if (side === 1 && Math.abs(wz - SNOW_OUTPOST_ZS[oi]) < 16 && dist < 22) return true;
       }
       return false;
     };

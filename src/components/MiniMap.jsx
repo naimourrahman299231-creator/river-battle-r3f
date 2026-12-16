@@ -1,5 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  BRIDGE_CX,
+  BRIDGE_HALF_W,
+  BRIDGE_SPAN_HALF,
+  BRIDGE_Z,
   CONTROL_MODES,
   DOCK_HALF_W,
   DOCK_MAX_X,
@@ -90,9 +94,19 @@ function drawRiverRibbon(ctx, zMin, zMax, step) {
   ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
   ctx.stroke();
 
-  // Docks
+  // Docks & Grand Bridge
   ctx.fillStyle = '#d97706';
   ctx.fillRect(DOCK_MIN_X, DOCK_Z - DOCK_HALF_W, DOCK_MAX_X - DOCK_MIN_X, DOCK_HALF_W * 2);
+
+  if (BRIDGE_Z >= zMin - 20 && BRIDGE_Z <= zMax + 20) {
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(
+      BRIDGE_CX - BRIDGE_SPAN_HALF,
+      BRIDGE_Z - BRIDGE_HALF_W,
+      BRIDGE_SPAN_HALF * 2,
+      BRIDGE_HALF_W * 2
+    );
+  }
 
   ctx.fillStyle = '#7dd3fc';
   for (let i = 0; i < SNOW_OUTPOST_ZS.length; i++) {
@@ -235,6 +249,26 @@ export default function MiniMap({ simRef, fullMapOpen, onToggleFullMap, compact 
         const [ox, oy] = worldToRadar(gp.x, gp.z, active.x, active.z, camYaw, scale, half, half);
         if (Math.hypot(ox - half, oy - half) <= radius - 3) {
           drawDot(ctx, ox, oy, 2.8, '#67e8f9', '#ecfeff', '#22d3ee');
+        }
+      }
+
+      // NPCs (Villagers=green, Merchants=yellow, Guards=blue, Hostile Hunters=red)
+      const npcs = sim.npcs || [];
+      for (let i = 0; i < npcs.length; i++) {
+        const n = npcs[i];
+        if (!n.alive) continue;
+        const [nx, ny] = worldToRadar(n.x, n.z, active.x, active.z, camYaw, scale, half, half);
+        if (Math.hypot(nx - half, ny - half) <= radius - 3) {
+          if (n.role === 'villager') {
+            drawDot(ctx, nx, ny, 2.3, '#22c55e');
+          } else if (n.role === 'merchant') {
+            drawDot(ctx, nx, ny, 3.2, '#facc15', '#713f12', '#eab308');
+          } else if (n.role === 'guard') {
+            drawDot(ctx, nx, ny, 2.9, '#3b82f6', '#dbeafe');
+          } else if (n.role === 'hunter') {
+            const aggro = n.aggro;
+            drawDot(ctx, nx, ny, aggro ? 3.4 : 2.8, '#ef4444', aggro ? '#fef2f2' : null, aggro ? '#ef4444' : null);
+          }
         }
       }
 
@@ -395,6 +429,23 @@ export default function MiniMap({ simRef, fullMapOpen, onToggleFullMap, compact 
         drawDot(ctx, ox, oy, 3.8, '#67e8f9', '#ecfeff', '#22d3ee');
       }
 
+      // NPCs on Full Tactical Map
+      const npcs = sim.npcs || [];
+      for (let i = 0; i < npcs.length; i++) {
+        const n = npcs[i];
+        if (!n.alive) continue;
+        const [nx, ny] = toFull(n.x, n.z);
+        if (n.role === 'villager') {
+          drawDot(ctx, nx, ny, 2.8, '#22c55e');
+        } else if (n.role === 'merchant') {
+          drawDot(ctx, nx, ny, 4.2, '#facc15', '#713f12', '#eab308');
+        } else if (n.role === 'guard') {
+          drawDot(ctx, nx, ny, 3.6, '#3b82f6', '#dbeafe');
+        } else if (n.role === 'hunter') {
+          drawDot(ctx, nx, ny, 3.6, '#ef4444', n.aggro ? '#fef2f2' : null);
+        }
+      }
+
       // Beasts
       const beasts = sim.beasts || [];
       for (let i = 0; i < beasts.length; i++) {
@@ -492,11 +543,12 @@ export default function MiniMap({ simRef, fullMapOpen, onToggleFullMap, compact 
 
             <div className="fullmap-legend">
               <span><i className="leg-dot" style={{ background: '#ffffff', border: '1.5px solid #f59e0b' }} /> You</span>
+              <span><i className="leg-dot" style={{ background: '#22c55e' }} /> Villagers</span>
+              <span><i className="leg-dot" style={{ background: '#facc15' }} /> Merchants</span>
+              <span><i className="leg-dot" style={{ background: '#3b82f6' }} /> Guards</span>
+              <span><i className="leg-dot" style={{ background: '#ef4444' }} /> Hunters / Threats</span>
               <span><i className="leg-dot" style={{ background: '#38bdf8' }} /> Warship</span>
-              <span><i className="leg-dot" style={{ background: '#facc15' }} /> Motorbike</span>
-              <span><i className="leg-dot" style={{ background: '#22d3ee' }} /> Snow Car</span>
-              <span><i className="leg-dot" style={{ background: '#ef4444' }} /> Dragons / Beasts</span>
-              <span><i className="leg-dot" style={{ background: '#67e8f9', boxShadow: '0 0 6px #22d3ee' }} /> Spirit Orbs</span>
+              <span><i className="leg-dot" style={{ background: '#67e8f9', boxShadow: '0 0 6px #22d3ee' }} /> Orbs</span>
             </div>
           </div>
         </div>

@@ -520,7 +520,10 @@ export default function Dragons({ simRef, damageBoat, syncHud, notify }) {
           sim.stats.shakeIntensity = Math.min(1.2, sim.stats.shakeIntensity + 0.45);
           sim.stats.dragonsSlain += 1;
           sim.stats.score += 250;
-          notify('Dragon Slain! +250 Score');
+          sim.stats.gold = (sim.stats.gold || 0) + 35;
+          sim.stats.inventory = sim.stats.inventory || {};
+          sim.stats.inventory.dragon_scale = (sim.stats.inventory.dragon_scale || 0) + 1;
+          notify('Dragon Slain! +250 Score · +35 Gold & Dragon Scale');
           syncHud();
           parent.remove(dr.group);
           st.dragons.splice(j, 1);

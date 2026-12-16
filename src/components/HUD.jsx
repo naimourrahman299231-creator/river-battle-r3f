@@ -55,7 +55,7 @@ export default function HUD({
               <b style={{ color: '#e2e8f0' }}>{playerName || 'Captain'}</b> &middot; Score:{' '}
               <b style={{ color: '#fde047' }}>{Math.floor(hud.score)}</b>
             </span>
-            <span>Mode: <b style={{ color: '#f8fafc' }}>{MODE_LABELS[hud.mode]}</b></span>
+            <span>🪙 <b style={{ color: '#fde047' }}>{hud.gold ?? 120}</b> &middot; 🏹 <b style={{ color: '#bae6fd' }}>{hud.quiverArrows ?? 30}</b></span>
           </div>
 
           <div className="bar-label">
@@ -173,7 +173,7 @@ export default function HUD({
           {hud.mode === CONTROL_MODES.ON_FOOT && (
             <>
               <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>Space</b> Jump &middot;{' '}
-              <b>F / Click</b> Bow &middot; <b>E</b> Enter &middot; <b>M</b> Map &middot; <b>ESC</b> Pause
+              <b>F / Click</b> Bow &middot; <b>E</b> Interact / Trade &middot; <b>Q</b> Quick Heal &middot; <b>M</b> Map
             </>
           )}
           {hud.mode === CONTROL_MODES.DRIVING_BIKE && (

@@ -214,13 +214,32 @@ export default function Player({ simRef }) {
         const dirX = moveX / moveLen;
         const dirZ = moveZ / moveLen;
 
-        const targetSpeed = (sprinting ? 10.6 : 6.0) * inputMag;
+        const sprintSpeed = sim.stats.equipment?.boots ? 12.5 : 10.6;
+        const targetSpeed = (sprinting ? sprintSpeed : 6.0) * inputMag;
         p.speed = THREE.MathUtils.lerp(p.speed, targetSpeed, 1 - Math.exp(-dt * 12));
 
         let nx = p.x + dirX * p.speed * dt;
         let nz = p.z + dirZ * p.speed * dt;
 
         [nx, nz] = resolveLandCollisions(nx, nz, 0.38, sim, { playerY: p.y });
+
+        // Soft separation from living NPCs
+        const npcs = sim.npcs;
+        if (npcs) {
+          for (let ni = 0; ni < npcs.length; ni++) {
+            const npc = npcs[ni];
+            if (!npc.alive || npc.dormant) continue;
+            const ndx = nx - npc.x;
+            const ndz = nz - npc.z;
+            const dSq = ndx * ndx + ndz * ndz;
+            if (dSq < 0.72 * 0.72 && dSq > 0.0001) {
+              const nd = Math.sqrt(dSq);
+              const push = 0.72 - nd;
+              nx += (ndx / nd) * push;
+              nz += (ndz / nd) * push;
+            }
+          }
+        }
 
         if (isWalkable(nx, nz)) {
           p.x = nx;

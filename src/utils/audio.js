@@ -238,6 +238,108 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.14);
   }
+
+  playFootstep(volume = 0.08, isSnow = false) {
+    if (!this.enabled || !this.ctx || !this.noiseBuf) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = isSnow ? 'bandpass' : 'lowpass';
+    filter.frequency.setValueAtTime(isSnow ? 1400 : 280 + Math.random() * 90, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(Math.min(0.14, volume), now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isSnow ? 0.11 : 0.085));
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(ctx.destination);
+    src.start(now, Math.random() * 1.5, 0.14);
+  }
+
+  playNPCTalk(pitchBias = 1.0, volume = 0.05) {
+    if (!this.enabled || !this.ctx) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const syllables = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < syllables; i++) {
+      const t0 = now + i * 0.085;
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const base = (190 + Math.random() * 110) * pitchBias;
+      osc.frequency.setValueAtTime(base, t0);
+      osc.frequency.linearRampToValueAtTime(base * (0.9 + Math.random() * 0.28), t0 + 0.06);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(750, t0);
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(volume, t0 + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.075);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.085);
+    }
+  }
+
+  playWeaponDraw() {
+    if (!this.enabled || !this.ctx) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(1480, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.08, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  playSwordSlash() {
+    if (!this.enabled || !this.ctx || !this.noiseBuf) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(950, now);
+    bp.frequency.exponentialRampToValueAtTime(320, now + 0.15);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now, 0, 0.18);
+  }
+
+  playCoin() {
+    if (!this.enabled || !this.ctx) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    [987.77, 1318.51].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.065);
+      g.gain.setValueAtTime(0.001, now + idx * 0.065);
+      g.gain.linearRampToValueAtTime(0.11, now + idx * 0.065 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + idx * 0.065 + 0.28);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.065);
+      osc.stop(now + idx * 0.065 + 0.3);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

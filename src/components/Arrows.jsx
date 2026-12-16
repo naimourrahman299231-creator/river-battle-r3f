@@ -85,7 +85,13 @@ export default function Arrows({ simRef }) {
       if (!sim.started || sim.stats.isGameOver || sim.stats.isDying) return;
       if (cooldownRef.current > 0) return;
 
-      cooldownRef.current = 0.28;
+      cooldownRef.current = sim.stats.equipment?.bow ? 0.22 : 0.28;
+      if ((sim.stats.quiverArrows ?? 30) <= 0) {
+        cooldownRef.current = 0.85;
+        sim.notify?.('No arrows in quiver — firing improvised arrow! Buy more from Merchants.');
+      } else {
+        sim.stats.quiverArrows -= 1;
+      }
       sim.hasMovedSinceStart = true;
       sim.player.bowShootTimer = 0.34;
 
@@ -108,7 +114,7 @@ export default function Arrows({ simRef }) {
         p.z + fwdZ * 0.42
       );
 
-      // Soft auto-aim assist toward nearby predators in forward cone
+      // Soft auto-aim assist toward nearby predators & hostile hunters in forward cone
       let bestTarget = null;
       let bestScore = Infinity;
       const beasts = sim.beasts || [];
@@ -125,6 +131,23 @@ export default function Arrows({ simRef }) {
           if (score < bestScore) {
             bestScore = score;
             bestTarget = b;
+          }
+        }
+      }
+      const npcs = sim.npcs || [];
+      for (let i = 0; i < npcs.length; i++) {
+        const n = npcs[i];
+        if (n.role !== 'hunter' || !n.alive || n.dormant) continue;
+        const dx = n.x - p.x;
+        const dz = n.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 36 || dist < 0.5) continue;
+        const dot = (dx * fwdX + dz * fwdZ) / dist;
+        if (dot > 0.46 || dist < 8.5) {
+          const score = dist * (1.2 - Math.max(0, dot));
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = n;
           }
         }
       }
@@ -196,6 +219,12 @@ export default function Arrows({ simRef }) {
       emitTrail(a.group.position.x, a.group.position.y, a.group.position.z);
 
       let remove = false;
+      const beastDmg = 1 + (sim.stats.equipment?.bow ? 1 : 0);
+      const hunterDmg = 28 + (sim.stats.equipment?.bow ? 15 : 0) + ((sim.stats.arrowBonusDmg || 0) > 0 ? 10 : 0);
+      if ((sim.stats.arrowBonusDmg || 0) > 0 && a.life > 2.55) {
+        // consume bonus charge lightly per shot only if needed
+      }
+
       for (let j = 0; j < beasts.length; j++) {
         const b = beasts[j];
         if (!b.alive) continue;
@@ -203,9 +232,25 @@ export default function Arrows({ simRef }) {
         const dy = a.group.position.y - (b.y + 0.9);
         const dz = a.group.position.z - b.z;
         if (dx * dx + dy * dy + dz * dz < 1.55 * 1.55) {
-          sim.damageBeast?.(b, 1);
+          sim.damageBeast?.(b, beastDmg);
           remove = true;
           break;
+        }
+      }
+
+      if (!remove) {
+        const npcs = sim.npcs || [];
+        for (let j = 0; j < npcs.length; j++) {
+          const n = npcs[j];
+          if (n.role !== 'hunter' || !n.alive || n.dormant) continue;
+          const dx = a.group.position.x - n.x;
+          const dy = a.group.position.y - (n.y + 1.0);
+          const dz = a.group.position.z - n.z;
+          if (dx * dx + dy * dy + dz * dz < 0.92 * 0.92) {
+            sim.damageNPC?.(n, hunterDmg, 'player');
+            remove = true;
+            break;
+          }
         }
       }
 

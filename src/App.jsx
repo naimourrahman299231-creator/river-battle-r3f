@@ -15,6 +15,9 @@ import HUD from './components/HUD.jsx';
 import MobileControls from './components/MobileControls.jsx';
 import GameMenu, { getOutfitById, loadProfile, saveProfile } from './components/GameMenu.jsx';
 import MiniMap from './components/MiniMap.jsx';
+import NPCManager from './components/npc/NPCManager.jsx';
+import MerchantModal from './components/npc/MerchantModal.jsx';
+import { ITEM_BY_ID } from './data/npcSpawnPoints.js';
 import {
   CAM_MODES,
   CAR_SPAWNS,
@@ -51,6 +54,8 @@ export default function App() {
   const [started, setStarted] = useState(autostart);
   const [isPaused, setIsPaused] = useState(false);
   const [fullMapOpen, setFullMapOpen] = useState(false);
+  const [activeMerchant, setActiveMerchant] = useState(null);
+  const [merchantTick, setMerchantTick] = useState(0);
   const [profile, setProfile] = useState(loadProfile);
   const [hudHidden, setHudHidden] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -141,6 +146,17 @@ export default function App() {
       maxHp: 100,
       ammo: 10,
       maxAmmo: 12,
+      gold: 120,
+      quiverArrows: 30,
+      inventory: {
+        bread_loaf: 2,
+        health_potion: 1,
+      },
+      equipment: {
+        bow: false,
+        armor: false,
+        boots: false,
+      },
       score: 0,
       dragonsSlain: 0,
       beastsHunted: 0,
@@ -154,6 +170,9 @@ export default function App() {
       isGameOver: false,
       deathReason: '',
     },
+    npcs: [],
+    buildingColliders: [],
+    notify: () => {},
     spawnRipple: () => {},
     emitParticle: () => {},
     emitExplosion: () => {},
@@ -165,6 +184,8 @@ export default function App() {
     maxHp: 100,
     ammo: 10,
     maxAmmo: 12,
+    gold: 120,
+    quiverArrows: 30,
     score: 0,
     dragonsSlain: 0,
     orbs: 0,
@@ -187,6 +208,10 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToast(''), 2100);
   }, []);
 
+  useEffect(() => {
+    simRef.current.notify = notify;
+  }, [notify]);
+
   const syncHud = useCallback(() => {
     const sim = simRef.current;
     let speedKmh = 0;
@@ -207,6 +232,8 @@ export default function App() {
       maxHp: sim.stats.maxHp,
       ammo: sim.stats.ammo,
       maxAmmo: sim.stats.maxAmmo,
+      gold: sim.stats.gold ?? 120,
+      quiverArrows: sim.stats.quiverArrows ?? 30,
       score: sim.stats.score,
       dragonsSlain: sim.stats.dragonsSlain,
       orbs: sim.stats.orbs,
@@ -267,6 +294,10 @@ export default function App() {
 
   const handleInteract = useCallback(() => {
     const sim = simRef.current;
+    if (activeMerchant) {
+      setActiveMerchant(null);
+      return;
+    }
     if (!started || sim.paused || sim.stats.isDying || sim.stats.isGameOver) return;
     const hit = getInteractionPrompt(sim);
     const { action } = hit;
@@ -274,7 +305,20 @@ export default function App() {
 
     sim.hasMovedSinceStart = true;
 
-    if (action === 'BOARD_SHIP') {
+    if (action === 'TRADE_MERCHANT') {
+      const isNight = (TOD_PRESETS[sim.todIndex]?.nightFactor || 0) > 0.6;
+      const merch = sim.npcs?.find((n) => n.id === hit.merchantId);
+      if (!merch) return;
+      if (isNight) {
+        soundEngine.playNPCTalk(0.85, 0.05);
+        notify(`${merch.name}: "Sorry traveler, my stall is closed until sunrise!"`);
+        return;
+      }
+      exitLockIfAny();
+      soundEngine.playChime(659.25);
+      setActiveMerchant(merch);
+      return;
+    } else if (action === 'BOARD_SHIP') {
       sim.controlMode = CONTROL_MODES.SAILING;
       sim.orbitYaw = 0;
       soundEngine.playChime(523.25);
@@ -373,7 +417,112 @@ export default function App() {
       notify('Exited Snow Car');
     }
     syncHud();
-  }, [started, notify, syncHud]);
+  }, [started, activeMerchant, exitLockIfAny, notify, syncHud]);
+
+  const handleBuyItem = useCallback(
+    (item) => {
+      const sim = simRef.current;
+      const st = sim.stats;
+      if ((st.gold || 0) < item.price) {
+        notify('Not enough Gold!');
+        return;
+      }
+      st.gold -= item.price;
+
+      if (item.effect?.arrows) {
+        st.quiverArrows = Math.min(99, (st.quiverArrows || 0) + item.effect.arrows);
+        if (item.effect.arrowBonusDmg) st.arrowBonusDmg = item.effect.arrowBonusDmg;
+        notify(`Bought ${item.name}!`);
+      } else if (item.effect?.equipSlot) {
+        const slot = item.effect.equipSlot;
+        st.equipment = st.equipment || {};
+        st.equipment[slot] = true;
+        if (item.effect.bonusMaxHp) {
+          st.maxHp += item.effect.bonusMaxHp;
+          st.hp = Math.min(st.maxHp, st.hp + item.effect.bonusMaxHp);
+        }
+        notify(`Equipped ${item.name}!`);
+      } else {
+        st.inventory = st.inventory || {};
+        st.inventory[item.id] = (st.inventory[item.id] || 0) + 1;
+        notify(`Purchased ${item.name}`);
+      }
+
+      soundEngine.playCoin();
+      setMerchantTick((v) => v + 1);
+      syncHud();
+    },
+    [notify, syncHud]
+  );
+
+  const handleSellItem = useCallback(
+    (itemId) => {
+      const sim = simRef.current;
+      const st = sim.stats;
+      if (itemId === 'arrows_bundle') {
+        if ((st.quiverArrows || 0) < 10) return;
+        st.quiverArrows -= 10;
+        st.gold = (st.gold || 0) + 10;
+        soundEngine.playCoin();
+        notify('Sold 10 Wooden Arrows (+10 Gold)');
+        setMerchantTick((v) => v + 1);
+        syncHud();
+        return;
+      }
+      const item = ITEM_BY_ID[itemId];
+      if (!item || !(st.inventory?.[itemId] > 0)) return;
+      st.inventory[itemId] -= 1;
+      if (st.inventory[itemId] <= 0) delete st.inventory[itemId];
+      st.gold = (st.gold || 0) + item.sellPrice;
+      soundEngine.playCoin();
+      notify(`Sold ${item.name} (+${item.sellPrice} Gold)`);
+      setMerchantTick((v) => v + 1);
+      syncHud();
+    },
+    [notify, syncHud]
+  );
+
+  const handleUseInventoryItem = useCallback(
+    (itemId) => {
+      const sim = simRef.current;
+      const st = sim.stats;
+      const item = ITEM_BY_ID[itemId];
+      if (!item || !(st.inventory?.[itemId] > 0)) return false;
+
+      st.inventory[itemId] -= 1;
+      if (st.inventory[itemId] <= 0) delete st.inventory[itemId];
+
+      if (item.effect?.heal) {
+        st.hp = Math.min(st.maxHp, st.hp + item.effect.heal);
+      }
+      if (item.effect?.wind) {
+        sim.boat.windEnergy = 1.0;
+      }
+      soundEngine.playChime(784);
+      notify(`Used ${item.name}!`);
+      setMerchantTick((v) => v + 1);
+      syncHud();
+      return true;
+    },
+    [notify, syncHud]
+  );
+
+  const handleQuickHeal = useCallback(() => {
+    const sim = simRef.current;
+    if (!started || sim.paused || sim.stats.isGameOver) return;
+    if (sim.stats.hp >= sim.stats.maxHp) {
+      notify('Health is already full!');
+      return;
+    }
+    const order = ['bread_loaf', 'roast_venison', 'health_potion', 'wind_tonic'];
+    for (const id of order) {
+      if ((sim.stats.inventory?.[id] || 0) > 0) {
+        handleUseInventoryItem(id);
+        return;
+      }
+    }
+    notify('No food or potions in satchel! Visit a Merchant.');
+  }, [started, handleUseInventoryItem, notify]);
 
   const damageBoat = useCallback(
     (amount, reason) => {
@@ -461,6 +610,7 @@ export default function App() {
   const handleStart = useCallback(() => {
     setIsPaused(false);
     setFullMapOpen(false);
+    setActiveMerchant(null);
     setStarted(true);
     toggleAudio(true);
     notify('Explore the bank, ride the bike, or press [E] to board your ship!');
@@ -470,7 +620,12 @@ export default function App() {
     commitCareerProgress();
     const sim = simRef.current;
     sim.stats.hp = 100;
+    sim.stats.maxHp = 100;
     sim.stats.ammo = 10;
+    sim.stats.gold = 120;
+    sim.stats.quiverArrows = 30;
+    sim.stats.inventory = { bread_loaf: 2, health_potion: 1 };
+    sim.stats.equipment = { bow: false, armor: false, boots: false };
     sim.stats.score = 0;
     sim.stats.dragonsSlain = 0;
     sim.stats.beastsHunted = 0;
@@ -486,6 +641,7 @@ export default function App() {
     sim.stats.deathReason = '';
     setIsPaused(false);
     setFullMapOpen(false);
+    setActiveMerchant(null);
 
     sim.controlMode = CONTROL_MODES.ON_FOOT;
     sim.activeCarIndex = 0;
@@ -549,17 +705,18 @@ export default function App() {
     sim.resetDragons?.();
     sim.resetBeasts?.();
     sim.resetArrows?.();
+    sim.resetNPCs?.();
     syncHud();
     notify('New Adventure Begun!');
   }, [notify, syncHud]);
 
   useEffect(() => {
     simRef.current.started = started;
-    simRef.current.paused = isPaused || fullMapOpen;
-    if (isPaused || fullMapOpen) {
+    simRef.current.paused = isPaused || fullMapOpen || !!activeMerchant;
+    if (isPaused || fullMapOpen || activeMerchant) {
       soundEngine.updateBikeEngine(false, 0, false);
     }
-  }, [started, isPaused, fullMapOpen]);
+  }, [started, isPaused, fullMapOpen, activeMerchant]);
 
   useEffect(() => {
     simRef.current.outfit = getOutfitById(profile.outfitId);
@@ -603,6 +760,7 @@ export default function App() {
     handleRestart();
     setIsPaused(false);
     setFullMapOpen(false);
+    setActiveMerchant(null);
     setStarted(false);
     exitLockIfAny();
   }, [handleRestart, exitLockIfAny]);
@@ -657,13 +815,16 @@ export default function App() {
       simRef.current.keys[e.code] = true;
       if (e.repeat) return;
       if (e.code === 'Escape') {
-        if (fullMapOpen) setFullMapOpen(false);
+        if (activeMerchant) setActiveMerchant(null);
+        else if (fullMapOpen) setFullMapOpen(false);
         else handleTogglePause();
-      } else if (e.code === 'KeyM') {
+      } else if (e.code === 'KeyM' && !activeMerchant) {
         handleToggleMap();
       } else if (e.code === 'KeyE') {
         handleInteract();
-      } else if (e.code === 'KeyF') {
+      } else if (e.code === 'KeyQ' && !activeMerchant) {
+        handleQuickHeal();
+      } else if (e.code === 'KeyF' && !activeMerchant) {
         handleFire();
       } else if (e.code === 'KeyC') {
         cycleCam();
@@ -801,7 +962,9 @@ export default function App() {
     started,
     isPaused,
     fullMapOpen,
+    activeMerchant,
     handleInteract,
+    handleQuickHeal,
     handleFire,
     handleTogglePause,
     handleToggleMap,
@@ -835,6 +998,12 @@ export default function App() {
           notify={notify}
         />
         <Beasts
+          simRef={simRef}
+          damagePlayer={damagePlayer}
+          syncHud={syncHud}
+          notify={notify}
+        />
+        <NPCManager
           simRef={simRef}
           damagePlayer={damagePlayer}
           syncHud={syncHud}
@@ -875,6 +1044,18 @@ export default function App() {
           fullMapOpen={fullMapOpen}
           onToggleFullMap={handleToggleMap}
           compact={showTouchControls}
+        />
+      )}
+
+      {activeMerchant && (
+        <MerchantModal
+          key={merchantTick}
+          merchant={activeMerchant}
+          playerState={simRef.current.stats}
+          onBuy={handleBuyItem}
+          onSell={handleSellItem}
+          onUseItem={handleUseInventoryItem}
+          onClose={() => setActiveMerchant(null)}
         />
       )}
 

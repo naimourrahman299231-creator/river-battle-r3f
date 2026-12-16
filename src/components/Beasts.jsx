@@ -158,8 +158,9 @@ export default function Beasts({ simRef, damagePlayer, syncHud, notify }) {
         sim.emitExplosion?.(beast.x, beast.y + 1.0, beast.z, 42, 0.85);
         soundEngine.playExplosion(false);
         sim.stats.score += 150;
+        sim.stats.gold = (sim.stats.gold || 0) + 20;
         sim.stats.beastsHunted = (sim.stats.beastsHunted || 0) + 1;
-        notify?.(`${beast.label} Defeated! +150 Score`);
+        notify?.(`${beast.label} Defeated! +150 Score · +20 Gold`);
         syncHud?.();
 
         // Respawn further ahead on a jungle bank

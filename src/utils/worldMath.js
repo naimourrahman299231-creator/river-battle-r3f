@@ -87,6 +87,31 @@ export const DOCK_Y = 0.74;
 
 export const SNOW_OUTPOST_ZS = [-245, -980];
 
+export const BRIDGE_Z = -92;
+export const BRIDGE_HALF_W = 2.35;
+export const BRIDGE_CX = riverCenterX(BRIDGE_Z);
+export const BRIDGE_HW = riverHalfWidth(BRIDGE_Z);
+export const BRIDGE_SPAN_HALF = BRIDGE_HW + 10.5;
+export const BRIDGE_DECK_Y = 7.6;
+
+export function isOnBridge(x, z) {
+  return (
+    Math.abs(x - BRIDGE_CX) <= BRIDGE_SPAN_HALF &&
+    Math.abs(z - BRIDGE_Z) <= BRIDGE_HALF_W
+  );
+}
+
+export function getBridgeSurfaceY(x) {
+  const distFromCenter = Math.abs(x - BRIDGE_CX);
+  if (distFromCenter <= BRIDGE_HW + 1.0) {
+    return BRIDGE_DECK_Y;
+  }
+  const t = Math.max(0, Math.min(1, (distFromCenter - (BRIDGE_HW + 1.0)) / 9.5));
+  const endX = BRIDGE_CX + (x >= BRIDGE_CX ? 1 : -1) * BRIDGE_SPAN_HALF;
+  const endGround = terrainHeight(endX, BRIDGE_Z);
+  return BRIDGE_DECK_Y * (1 - t) + endGround * t;
+}
+
 export function getSnowFactor(z) {
   if (z > -140) return 0;
   const cycle = ((-z - 140) % 740 + 740) % 740;
@@ -123,6 +148,9 @@ export function getGroundHeight(x, z) {
   if (isOnDock(x, z)) {
     th = Math.max(th, DOCK_Y);
   }
+  if (isOnBridge(x, z)) {
+    th = Math.max(th, getBridgeSurfaceY(x));
+  }
   for (let i = 0; i < SNOW_OUTPOST_ZS.length; i++) {
     const oz = SNOW_OUTPOST_ZS[i];
     const ox = riverCenterX(oz) + riverHalfWidth(oz) + 3.2;
@@ -135,14 +163,14 @@ export function getGroundHeight(x, z) {
 }
 
 export function isWalkable(x, z) {
-  if (isOnDock(x, z)) return true;
+  if (isOnDock(x, z) || isOnBridge(x, z)) return true;
   const cx = riverCenterX(z);
   const hw = riverHalfWidth(z);
   const d = Math.abs(x - cx) - hw;
   return d >= 0.35 && Math.abs(x - cx) <= 185;
 }
 
-function pushOutCircle(px, pz, radius, cx, cz, cRadius) {
+export function pushOutCircle(px, pz, radius, cx, cz, cRadius) {
   const dx = px - cx;
   const dz = pz - cz;
   const minDist = radius + cRadius;
@@ -164,7 +192,7 @@ function pushOutSegment(px, pz, radius, ax, az, bx, bz, halfThick) {
   return pushOutCircle(px, pz, radius, closestX, closestZ, halfThick);
 }
 
-function pushOutOBB(px, pz, radius, cx, cz, yaw, halfW, halfD) {
+export function pushOutOBB(px, pz, radius, cx, cz, yaw, halfW, halfD) {
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
   const dx = px - cx;
@@ -216,13 +244,36 @@ export function resolveLandCollisions(x, z, radius, sim, options = {}) {
   } = options;
 
   // 1. Trees, land rocks, and ice crystals from active chunks
+  const onBridgeDeck = isOnBridge(rx, rz) && playerY >= terrainHeight(rx, rz) + 0.6;
   const colliders = sim?.landColliders;
-  if (colliders) {
+  if (colliders && !onBridgeDeck) {
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
       if (Math.abs(rx - c.x) > 4.5 || Math.abs(rz - c.z) > 4.5) continue;
       [rx, rz] = pushOutCircle(rx, rz, radius, c.x, c.z, c.radius);
     }
+  }
+
+  // 1b. Village buildings, market stalls, gate towers & camp props
+  const buildings = sim?.buildingColliders;
+  if (buildings && !onBridgeDeck) {
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (Math.abs(rx - b.x) > 8.5 || Math.abs(rz - b.z) > 8.5) continue;
+      if (b.shape === 'circle') {
+        [rx, rz] = pushOutCircle(rx, rz, radius, b.x, b.z, b.radius);
+      } else {
+        [rx, rz] = pushOutOBB(rx, rz, radius, b.x, b.z, b.yaw || 0, b.halfW, b.halfD);
+      }
+    }
+  }
+
+  // 1c. Grand Bridge side railings (keep walkers safely on deck over water)
+  if (onBridgeDeck) {
+    const railTop = BRIDGE_Z - BRIDGE_HALF_W + 0.16;
+    const railBot = BRIDGE_Z + BRIDGE_HALF_W - 0.16;
+    [rx, rz] = pushOutSegment(rx, rz, radius, BRIDGE_CX - BRIDGE_SPAN_HALF, railTop, BRIDGE_CX + BRIDGE_SPAN_HALF, railTop, 0.14);
+    [rx, rz] = pushOutSegment(rx, rz, radius, BRIDGE_CX - BRIDGE_SPAN_HALF, railBot, BRIDGE_CX + BRIDGE_SPAN_HALF, railBot, 0.14);
   }
 
   // 2. Wooden dock railings & lantern post (allow jumping over railings if high enough)
@@ -323,7 +374,32 @@ export function getInteractionPrompt(sim) {
       }
     }
 
+    let nearestMerchant = null;
+    let distMerchant = Infinity;
+    if (sim.npcs) {
+      for (let i = 0; i < sim.npcs.length; i++) {
+        const n = sim.npcs[i];
+        if (n.role !== 'merchant' || !n.alive) continue;
+        const d = Math.hypot(sim.player.x - n.x, sim.player.z - n.z);
+        if (d < distMerchant) {
+          distMerchant = d;
+          nearestMerchant = n;
+        }
+      }
+    }
+
     const candidates = [];
+    if (nearestMerchant && distMerchant <= 3.8) {
+      const isNight = (TOD_PRESETS[sim.todIndex]?.nightFactor || 0) > 0.6;
+      candidates.push({
+        dist: distMerchant,
+        merchantId: nearestMerchant.id,
+        action: 'TRADE_MERCHANT',
+        prompt: isNight
+          ? `Press [E] ${nearestMerchant.name} (Shop Closed at Night)`
+          : `Press [E] Trade with ${nearestMerchant.name}`,
+      });
+    }
     if (distBoat <= 4.0) {
       candidates.push({ dist: distBoat, action: 'BOARD_SHIP', prompt: 'Press [E] to Board Ship' });
     }
