@@ -19,6 +19,7 @@ export default function HUD({
   onRestart,
   onCycleCam,
   onCycleTod,
+  onCycleWeapon,
   onFire,
   onToggleAudio,
   onToggleHud,
@@ -107,6 +108,11 @@ export default function HUD({
 
       {!hudHidden && (
         <div className="toolbar">
+          {hud.mode === CONTROL_MODES.ON_FOOT && (
+            <button className="pill-btn" onClick={onCycleWeapon} title="Switch Weapon (1 / 2 / 3)">
+              Weapon: {hud.weaponMode === 'sword' ? '⚔️ Sword' : hud.weaponMode === 'rifle' ? '🔫 Rifle' : '🏹 Bow'}
+            </button>
+          )}
           <button className="pill-btn" onClick={onCycleCam} title="Cycle Camera (C)">
             Cam: {CAM_MODES[hud.camMode]}
           </button>
@@ -172,8 +178,8 @@ export default function HUD({
         <div className="controls-bar glass">
           {hud.mode === CONTROL_MODES.ON_FOOT && (
             <>
-              <b>W/A/S/D</b> Move &middot; <b>Shift</b> Sprint &middot; <b>Space</b> Jump &middot;{' '}
-              <b>F / Click</b> Bow &middot; <b>E</b> Interact / Trade &middot; <b>Q</b> Quick Heal &middot; <b>M</b> Map
+              <b>W/A/S/D</b> Move &middot; <b>Alt</b> Walk &middot; <b>Shift</b> Sprint &middot; <b>Space</b> Jump &middot;{' '}
+              <b>1/2/3</b> Bow/Sword/Rifle &middot; <b>F / Click</b> Attack &middot; <b>E</b> Interact &middot; <b>Q</b> Heal
             </>
           )}
           {hud.mode === CONTROL_MODES.DRIVING_BIKE && (

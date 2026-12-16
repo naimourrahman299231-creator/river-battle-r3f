@@ -172,21 +172,39 @@ export default function CameraController({ simRef }) {
         desiredLookAt.set(p.x + fwdX * 14.0, p.y + 1.45, p.z + fwdZ * 14.0);
         camera.fov = THREE.MathUtils.lerp(camera.fov, 64, 0.1);
       } else {
+        // Gentle GTA-style auto-follow behind moving player when not actively orbiting
+        if (!orbiting && p.isMoving && Math.abs(sim.keys?.KeyA ? 1 : 0) === 0 && Math.abs(sim.keys?.KeyD ? 1 : 0) === 0) {
+          let yawDiff = ((p.yaw - sim.orbitYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          sim.orbitYaw += yawDiff * (1 - Math.exp(-dt * 1.15));
+        }
+
         const camYaw = sim.orbitYaw;
         const camFwdX = -Math.sin(camYaw);
         const camFwdZ = -Math.cos(camYaw);
+        const camRightX = Math.cos(camYaw);
+        const camRightZ = -Math.sin(camYaw);
         const pitch = THREE.MathUtils.clamp(sim.orbitPitch, -0.32, 1.12);
-        const dist = THREE.MathUtils.clamp(sim.orbitZoom * 0.44, 3.6, 10.5);
+        const isAiming = p.bowShootTimer > 0.02 || p.rifleShootTimer > 0.02;
+        const baseDist = THREE.MathUtils.clamp(sim.orbitZoom * 0.4, 3.2, 9.6);
+        const dist = isAiming ? baseDist * 0.82 : baseDist;
+        const shoulderOffset = isAiming ? 0.44 : 0.32;
         const cosP = Math.cos(pitch);
-        const cx = p.x + Math.sin(camYaw) * cosP * dist;
-        const cz = p.z + Math.cos(camYaw) * cosP * dist;
-        const pivotY = p.y + 1.35;
-        const rawY = pivotY + 0.35 + Math.sin(pitch) * dist * 0.72;
+
+        const cx = p.x + Math.sin(camYaw) * cosP * dist + camRightX * shoulderOffset;
+        const cz = p.z + Math.cos(camYaw) * cosP * dist + camRightZ * shoulderOffset;
+        const pivotY = p.y + 1.42;
+        const rawY = pivotY + 0.28 + Math.sin(pitch) * dist * 0.7;
         const safeY = preventTerrainClip(p.x, pivotY, p.z, cx, rawY, cz, 0.58);
 
         desiredCamPos.set(cx, safeY, cz);
-        desiredLookAt.set(p.x + camFwdX * 1.4, p.y + 1.28, p.z + camFwdZ * 1.4);
-        camera.fov = THREE.MathUtils.lerp(camera.fov, p.isSprinting ? 62 : 58, 0.09);
+        desiredLookAt.set(
+          p.x + camFwdX * 2.2 + camRightX * shoulderOffset * 0.85,
+          p.y + 1.38,
+          p.z + camFwdZ * 2.2 + camRightZ * shoulderOffset * 0.85
+        );
+        const targetFov = isAiming ? 51 : p.isSprinting ? 63 : 57;
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 0.1);
       }
     }
 

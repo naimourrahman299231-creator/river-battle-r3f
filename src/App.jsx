@@ -106,7 +106,10 @@ export default function App() {
       speed: 0,
       isMoving: false,
       isSprinting: false,
+      weaponMode: 'bow',
       bowShootTimer: 0,
+      swordSwingTimer: 0,
+      rifleShootTimer: 0,
     },
     bike: {
       x: BIKE_SPAWN_X,
@@ -192,6 +195,7 @@ export default function App() {
     distance: 0,
     speedKmh: 0,
     mode: CONTROL_MODES.ON_FOOT,
+    weaponMode: 'bow',
     interactionPrompt: 'Press [E] to Board Ship',
     interactionAction: 'BOARD_SHIP',
     windEnergy: 1,
@@ -240,6 +244,7 @@ export default function App() {
       distance: sim.stats.distance,
       speedKmh,
       mode: sim.controlMode,
+      weaponMode: sim.player.weaponMode || 'bow',
       interactionPrompt: prompt,
       interactionAction: action,
       windEnergy: sim.boat.windEnergy,
@@ -584,9 +589,31 @@ export default function App() {
     if (sim.controlMode === CONTROL_MODES.SAILING) {
       sim.fireMissile?.();
     } else if (sim.controlMode === CONTROL_MODES.ON_FOOT) {
-      sim.fireArrow?.();
+      const wm = sim.player.weaponMode || 'bow';
+      if (wm === 'sword') sim.swingSword?.();
+      else if (wm === 'rifle') sim.fireRifle?.();
+      else sim.fireArrow?.();
     }
   }, [started]);
+
+  const selectWeapon = useCallback(
+    (weaponMode) => {
+      const sim = simRef.current;
+      sim.player.weaponMode = weaponMode;
+      const labels = { bow: 'Recurve Bow', sword: 'Tactical Longsword', rifle: 'Carbine Rifle' };
+      soundEngine.playWeaponDraw?.();
+      notify(`Equipped: ${labels[weaponMode] || weaponMode}`);
+      syncHud();
+    },
+    [notify, syncHud]
+  );
+
+  const cycleWeapon = useCallback(() => {
+    const order = ['bow', 'sword', 'rifle'];
+    const cur = simRef.current.player.weaponMode || 'bow';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    selectWeapon(next);
+  }, [selectWeapon]);
 
   const cycleCam = useCallback(() => {
     const sim = simRef.current;
@@ -671,7 +698,10 @@ export default function App() {
     sim.player.isGrounded = true;
     sim.player.yaw = riverTangentAngle(0) + 0.5;
     sim.player.speed = 0;
+    sim.player.weaponMode = 'bow';
     sim.player.bowShootTimer = 0;
+    sim.player.swordSwingTimer = 0;
+    sim.player.rifleShootTimer = 0;
 
     sim.bike.x = BIKE_SPAWN_X;
     sim.bike.z = BIKE_SPAWN_Z;
@@ -826,6 +856,12 @@ export default function App() {
         handleQuickHeal();
       } else if (e.code === 'KeyF' && !activeMerchant) {
         handleFire();
+      } else if (e.code === 'Digit1' && !activeMerchant) {
+        selectWeapon('bow');
+      } else if (e.code === 'Digit2' && !activeMerchant) {
+        selectWeapon('sword');
+      } else if (e.code === 'Digit3' && !activeMerchant) {
+        selectWeapon('rifle');
       } else if (e.code === 'KeyC') {
         cycleCam();
       } else if (e.code === 'KeyL') {
@@ -966,6 +1002,7 @@ export default function App() {
     handleInteract,
     handleQuickHeal,
     handleFire,
+    selectWeapon,
     handleTogglePause,
     handleToggleMap,
     cycleCam,
@@ -1026,6 +1063,7 @@ export default function App() {
         onRestart={handleRestart}
         onCycleCam={cycleCam}
         onCycleTod={cycleTod}
+        onCycleWeapon={cycleWeapon}
         onFire={handleFire}
         onToggleAudio={() => toggleAudio()}
         onToggleHud={() => setHudHidden((prev) => !prev)}
