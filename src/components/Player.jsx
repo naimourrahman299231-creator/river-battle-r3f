@@ -17,6 +17,7 @@ import {
 import { createSoftParticleTexture } from '../utils/textures.js';
 import { soundEngine } from '../utils/audio.js';
 import CharacterModel from './CharacterModel.jsx';
+import WeaponAttachments from './WeaponAttachments.jsx';
 import { usePlayerAnimation } from '../hooks/usePlayerAnimation.js';
 
 const SMOKE_MAX = 72;
@@ -30,79 +31,52 @@ function shortestAngleDiff(a, b) {
 export default function Player({ simRef }) {
   const { camera } = useThree();
   const rootRef = useRef();
+  const animRigRef = useRef(null);
 
-  // Articulated Character Rig Refs
-  const bodyRef = useRef();
-  const hipsRef = useRef();
-  const torsoRef = useRef();
-  const chestRef = useRef();
-  const headRef = useRef();
-  const armLRef = useRef();
-  const forearmLRef = useRef();
-  const armRRef = useRef();
-  const forearmRRef = useRef();
-  const legLRef = useRef();
-  const shinLRef = useRef();
-  const footLRef = useRef();
-  const legRRef = useRef();
-  const shinRRef = useRef();
-  const footRRef = useRef();
-
-  // Weapon & Prop Refs
+  // Weapon & Prop Socket Refs
+  const quiverSocketRef = useRef();
+  const handLSocketRef = useRef();
+  const handRSocketRef = useRef();
   const quiverRef = useRef();
   const bowRef = useRef();
   const bowArrowRef = useRef();
   const swordRef = useRef();
   const rifleRef = useRef();
   const muzzleFlashRef = useRef();
-  const biriGroupRef = useRef();
   const emberTipRef = useRef();
-  const emberMatRef = useRef();
-  const emberLightRef = useRef();
 
-  const charRefs = useMemo(
+  const weaponRefs = useMemo(
     () => ({
-      body: bodyRef,
-      hips: hipsRef,
-      torso: torsoRef,
-      chest: chestRef,
-      head: headRef,
-      armL: armLRef,
-      forearmL: forearmLRef,
-      armR: armRRef,
-      forearmR: forearmRRef,
-      legL: legLRef,
-      shinL: shinLRef,
-      footL: footLRef,
-      legR: legRRef,
-      shinR: shinRRef,
-      footR: footRRef,
+      quiverSocket: quiverSocketRef,
+      handLSocket: handLSocketRef,
+      handRSocket: handRSocketRef,
       quiver: quiverRef,
       bow: bowRef,
       bowArrow: bowArrowRef,
       sword: swordRef,
       rifle: rifleRef,
       muzzleFlash: muzzleFlashRef,
-      biriGroup: biriGroupRef,
       emberTip: emberTipRef,
-      emberMat: emberMatRef,
-      emberLight: emberLightRef,
     }),
     []
   );
 
   const [outfitSync, setOutfitSync] = useState(() => simRef.current.outfit);
-
   const { triggerLanding, triggerRecoil, updateAnimation } = usePlayerAnimation();
 
   const tmpCamDir = useMemo(() => new THREE.Vector3(), []);
   const tmpRight = useMemo(() => new THREE.Vector3(), []);
   const tmpLocal = useMemo(() => new THREE.Vector3(), []);
   const tmpWorld = useMemo(() => new THREE.Vector3(), []);
+  const tmpMat = useMemo(() => new THREE.Matrix4(), []);
+  const tmpMatInv = useMemo(() => new THREE.Matrix4(), []);
+  const tmpBoneQuat = useMemo(() => new THREE.Quaternion(), []);
+  const tmpRootQuat = useMemo(() => new THREE.Quaternion(), []);
+  const tmpVecDummy = useMemo(() => new THREE.Vector3(), []);
+  const tmpScaleDummy = useMemo(() => new THREE.Vector3(), []);
   const upVec = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   const tipSmokeAccRef = useRef(0);
-  const exhaleAccRef = useRef(0);
   const smokeCursorRef = useRef(0);
   const coyoteRef = useRef(0);
   const prevJumpRef = useRef(false);
@@ -146,7 +120,7 @@ export default function Player({ simRef }) {
       if (sim.player.swordSwingTimer > 0.05) return;
 
       sim.hasMovedSinceStart = true;
-      sim.player.swordSwingTimer = 0.32;
+      sim.player.swordSwingTimer = 0.34;
       soundEngine.playSwordSlash();
 
       const p = sim.player;
@@ -191,7 +165,7 @@ export default function Player({ simRef }) {
       if (sim.player.rifleShootTimer > 0.04) return;
 
       sim.hasMovedSinceStart = true;
-      sim.player.rifleShootTimer = 0.16;
+      sim.player.rifleShootTimer = 0.18;
       triggerRecoil(0.95);
       soundEngine.playExplosion(false);
 
@@ -241,7 +215,6 @@ export default function Player({ simRef }) {
         }
       }
 
-      // Muzzle tracer particles
       const mx = p.x + fwdX * 0.7;
       const my = p.y + 1.38;
       const mz = p.z + fwdZ * 0.7;
@@ -283,6 +256,24 @@ export default function Player({ simRef }) {
     smokeAssets.maxLife[idx] = lifeSec;
   };
 
+  const syncBoneSocket = (socketObj, rig, boneKey) => {
+    if (!socketObj || !rig?.wrapper || !rig?.bones?.[boneKey]) return;
+    const bone = rig.bones[boneKey];
+    const invRest = rig.restBoneQuats?.[`${boneKey}Inv`];
+
+    bone.getWorldPosition(tmpWorld);
+    socketObj.position.copy(tmpWorld);
+
+    if (invRest && rootRef.current) {
+      tmpMatInv.copy(rig.wrapper.matrixWorld).invert();
+      tmpMat.multiplyMatrices(tmpMatInv, bone.matrixWorld);
+      tmpMat.decompose(tmpVecDummy, tmpBoneQuat, tmpScaleDummy);
+      tmpBoneQuat.multiply(invRest);
+      rootRef.current.getWorldQuaternion(tmpRootQuat);
+      socketObj.quaternion.copy(tmpRootQuat).multiply(tmpBoneQuat);
+    }
+  };
+
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const sim = simRef.current;
@@ -290,7 +281,6 @@ export default function Player({ simRef }) {
     const root = rootRef.current;
     if (!root) return;
 
-    // Live Outfit Sync
     if (sim.outfit && sim.outfit.id !== lastOutfitIdRef.current) {
       lastOutfitIdRef.current = sim.outfit.id;
       setOutfitSync(sim.outfit);
@@ -304,18 +294,17 @@ export default function Player({ simRef }) {
 
     const mode = sim.controlMode;
     const onFoot = mode === CONTROL_MODES.ON_FOOT;
+    const isDead = !!(sim.stats.isDying || sim.stats.isGameOver);
     const weaponMode = p.weaponMode || 'bow';
 
-    // Toggle Weapon / Prop Visibility Imperatively (zero React re-renders)
-    if (quiverRef.current) quiverRef.current.visible = onFoot && weaponMode === 'bow';
-    if (bowRef.current) bowRef.current.visible = onFoot && weaponMode === 'bow';
-    if (bowArrowRef.current) bowArrowRef.current.visible = onFoot && weaponMode === 'bow' && p.bowShootTimer > 0.16;
-    if (swordRef.current) swordRef.current.visible = onFoot && weaponMode === 'sword';
-    if (rifleRef.current) rifleRef.current.visible = onFoot && weaponMode === 'rifle';
-    if (muzzleFlashRef.current) muzzleFlashRef.current.visible = onFoot && weaponMode === 'rifle' && p.rifleShootTimer > 0.09;
-    if (biriGroupRef.current) {
-      biriGroupRef.current.visible = onFoot && weaponMode === 'bow' && p.bowShootTimer <= 0.01 && p.speed < 0.4;
-    }
+    // Toggle weapon visibility imperatively
+    const showWeapons = onFoot && !isDead;
+    if (quiverRef.current) quiverRef.current.visible = showWeapons && weaponMode === 'bow';
+    if (bowRef.current) bowRef.current.visible = showWeapons && weaponMode === 'bow';
+    if (bowArrowRef.current) bowArrowRef.current.visible = showWeapons && weaponMode === 'bow' && p.bowShootTimer > 0.16;
+    if (swordRef.current) swordRef.current.visible = showWeapons && weaponMode === 'sword';
+    if (rifleRef.current) rifleRef.current.visible = showWeapons && weaponMode === 'rifle';
+    if (muzzleFlashRef.current) muzzleFlashRef.current.visible = showWeapons && weaponMode === 'rifle' && p.rifleShootTimer > 0.09;
 
     let turnRate = 0;
 
@@ -323,7 +312,7 @@ export default function Player({ simRef }) {
       const { forward: inF, right: inR, sprint: sprinting, jump: jumpPressed } = getControlAxes(sim);
       const keys = sim.keys || {};
       const slowWalk = !!(keys.AltLeft || keys.AltRight || keys.KeyV);
-      const canAct = sim.started && !sim.stats.isGameOver && !sim.stats.isDying;
+      const canAct = sim.started && !isDead;
       const inputMag = Math.min(1, Math.hypot(inF, inR));
       const hasInput = canAct && inputMag > 0.05;
 
@@ -365,7 +354,6 @@ export default function Player({ simRef }) {
         const dirX = moveX / moveLen;
         const dirZ = moveZ / moveLen;
 
-        // Distinct Walk / Run / Sprint speeds for smooth 3-tier animation blending
         const sprintSpeed = sim.stats.equipment?.boots ? 12.6 : 10.8;
         const baseSpeed = sprinting ? sprintSpeed : slowWalk || inputMag < 0.45 ? 3.2 : 6.3;
         const targetSpeed = baseSpeed * (slowWalk ? 1 : inputMag);
@@ -376,7 +364,6 @@ export default function Player({ simRef }) {
 
         [nx, nz] = resolveLandCollisions(nx, nz, 0.38, sim, { playerY: p.y });
 
-        // Soft separation from living NPCs
         const npcs = sim.npcs;
         if (npcs) {
           for (let ni = 0; ni < npcs.length; ni++) {
@@ -505,7 +492,6 @@ export default function Player({ simRef }) {
         p.isGrounded = true;
       }
     } else if (sim.activeVehicleRef?.current) {
-      // Generic attachment hook for future vehicles
       const vehObj = sim.activeVehicleRef.current;
       tmpLocal.set(0, 0.45, 0.15);
       vehObj.localToWorld(tmpLocal);
@@ -519,26 +505,12 @@ export default function Player({ simRef }) {
       p.isGrounded = true;
     }
 
-    // Drive Blended Character Animation
-    const activeCar = sim.cars?.[sim.activeCarIndex];
-    const animOut = updateAnimation(
-      {
-        body: bodyRef.current,
-        hips: hipsRef.current,
-        torso: torsoRef.current,
-        chest: chestRef.current,
-        head: headRef.current,
-        armL: armLRef.current,
-        forearmL: forearmLRef.current,
-        armR: armRRef.current,
-        forearmR: forearmRRef.current,
-        legL: legLRef.current,
-        shinL: shinLRef.current,
-        footL: footLRef.current,
-        legR: legRRef.current,
-        shinR: shinRRef.current,
-        footR: footRRef.current,
-      },
+    root.updateMatrixWorld(true);
+
+    // Update GLB AnimationMixer
+    const rig = animRigRef.current;
+    updateAnimation(
+      rig,
       {
         mode,
         speed: p.speed,
@@ -549,65 +521,37 @@ export default function Player({ simRef }) {
         bowTimer: p.bowShootTimer,
         swordTimer: p.swordSwingTimer,
         rifleTimer: p.rifleShootTimer,
-        totalTime: sim.totalTime,
-        steerAngle: mode === CONTROL_MODES.DRIVING_BIKE ? sim.bike.steerAngle : activeCar?.steerAngle,
-        steerVel: sim.boat.steerVel,
+        isDead,
       },
       dt
     );
 
-    // Idle smoking particle emission when standing on foot
-    if (onFoot && weaponMode === 'bow' && p.speed < 0.4 && p.bowShootTimer <= 0.01) {
+    // Sync held weapons to skeleton bone sockets
+    if (rig) {
+      syncBoneSocket(quiverSocketRef.current, rig, 'spine2');
+      syncBoneSocket(handLSocketRef.current, rig, 'handL');
+      syncBoneSocket(handRSocketRef.current, rig, 'handR');
+    }
+
+    // Subtle atmospheric smoke wisp when standing idle on dock
+    if (showWeapons && weaponMode === 'bow' && p.speed < 0.4 && p.bowShootTimer <= 0.01) {
       tipSmokeAccRef.current += dt;
-      if (emberTipRef.current && tipSmokeAccRef.current >= 0.15) {
+      if (emberTipRef.current && tipSmokeAccRef.current >= 0.22) {
         tipSmokeAccRef.current = 0;
         emberTipRef.current.getWorldPosition(tmpWorld);
         emitSmoke(
           tmpWorld.x,
-          tmpWorld.y + 0.02,
+          tmpWorld.y + 0.04,
           tmpWorld.z,
-          (Math.random() - 0.5) * 0.18 + 0.08,
-          0.38 + Math.random() * 0.25,
-          (Math.random() - 0.5) * 0.18,
-          0.82,
-          1.4
+          (Math.random() - 0.5) * 0.16 + 0.06,
+          0.36 + Math.random() * 0.22,
+          (Math.random() - 0.5) * 0.16,
+          0.78,
+          1.35
         );
       }
-
-      if (animOut.exhaleActive && headRef.current) {
-        exhaleAccRef.current += dt;
-        if (exhaleAccRef.current >= 0.055) {
-          exhaleAccRef.current = 0;
-          const fwdX = -Math.sin(p.yaw);
-          const fwdZ = -Math.cos(p.yaw);
-          headRef.current.getWorldPosition(tmpWorld);
-          const mouthX = tmpWorld.x + fwdX * 0.16;
-          const mouthY = tmpWorld.y - 0.04;
-          const mouthZ = tmpWorld.z + fwdZ * 0.16;
-          for (let k = 0; k < 2; k++) {
-            emitSmoke(
-              mouthX + (Math.random() - 0.5) * 0.05,
-              mouthY + (Math.random() - 0.5) * 0.03,
-              mouthZ + (Math.random() - 0.5) * 0.05,
-              fwdX * (0.55 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.22,
-              0.55 + Math.random() * 0.45,
-              fwdZ * (0.55 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.22,
-              0.92,
-              1.85 + Math.random() * 0.45
-            );
-          }
-        }
-      }
-
-      const emberGlow = 1.2 + animOut.puffPulse * 2.6 + Math.sin(sim.totalTime * 9) * 0.15;
-      if (emberMatRef.current) emberMatRef.current.emissiveIntensity = emberGlow;
-      if (emberLightRef.current) emberLightRef.current.intensity = 0.12 + animOut.puffPulse * 0.55;
-    } else {
-      if (emberMatRef.current) emberMatRef.current.emissiveIntensity = 1.0;
-      if (emberLightRef.current) emberLightRef.current.intensity = 0.08;
     }
 
-    // Update smoke particles
     for (let i = 0; i < SMOKE_MAX; i++) {
       if (smokeAssets.life[i] > 0) {
         smokeAssets.life[i] -= dt;
@@ -635,9 +579,10 @@ export default function Player({ simRef }) {
         position={[SHORE_X0 + 0.3, DOCK_Y, 0.15]}
         rotation={[0, riverTangentAngle(0) + 0.5, 0]}
       >
-        <CharacterModel refs={charRefs} outfit={outfitSync} />
+        <CharacterModel animRigRef={animRigRef} outfit={outfitSync} />
       </group>
 
+      <WeaponAttachments refs={weaponRefs} />
       <points geometry={smokeAssets.geo} material={smokeAssets.mat} frustumCulled={false} />
     </>
   );

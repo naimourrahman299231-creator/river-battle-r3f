@@ -1,94 +1,51 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import {
-  applyHumanoidPose,
-  getNameplateTexture,
-  getSharedNPCAssets,
-  getSpeechTexture,
-} from './npcVisuals.js';
+import { getNameplateTexture, getSpeechTexture } from './npcVisuals.js';
+import GLBNPCCharacter, { updateNPCCharacterRig } from './GLBNPCCharacter.jsx';
+import { MODEL_PATHS } from '../../utils/characterAnimationKit.js';
 
 export default function Villager({ npc }) {
   const rootRef = useRef();
-  const bodyRef = useRef();
-  const torsoRef = useRef();
-  const headRef = useRef();
-  const armLRef = useRef();
-  const forearmLRef = useRef();
-  const armRRef = useRef();
-  const forearmRRef = useRef();
-  const legLRef = useRef();
-  const shinLRef = useRef();
-  const legRRef = useRef();
-  const shinRRef = useRef();
+  const rigRef = useRef(null);
   const labelRef = useRef();
   const speechRef = useRef();
   const hpBarRef = useRef();
   const hpFillRef = useRef();
 
-  const assets = useMemo(() => getSharedNPCAssets(), []);
-
   const mats = useMemo(() => {
-    const o = npc.outfit || { tunic: 0x3f6212, pants: 0x292524, hair: 0x3b2314, skin: 0xe2b48b };
+    const o = npc.outfit || { tunic: 0x3f6212 };
     return {
-      tunic: new THREE.MeshStandardMaterial({ color: o.tunic, roughness: 0.78 }),
-      pants: new THREE.MeshStandardMaterial({ color: o.pants, roughness: 0.85 }),
-      hair: new THREE.MeshStandardMaterial({ color: o.hair, roughness: 0.78 }),
-      skin: new THREE.MeshStandardMaterial({ color: o.skin, roughness: 0.62 }),
+      tintColor: o.tunic,
       labelTex: getNameplateTexture(npc.name, npc.zone === 'dock' ? 'Dockfolk' : 'Villager', '#4ade80'),
       speechTex: getSpeechTexture('💬'),
     };
   }, [npc.name, npc.zone, npc.outfit]);
-
-  const poseState = useMemo(() => ({ mode: 'IDLE', walkPhase: 0, time: 0, phaseOffset: Math.random() * 6.28 }), []);
 
   useEffect(() => {
     npc.updateVisual = (dt, t, _nightFactor, dist) => {
       const root = rootRef.current;
       if (!root) return;
 
-      const showDetailed = npc.alive && !npc.dormant && npc.inFrustum && npc.lod === 0;
+      const showDetailed = npc.alive && !npc.dormant && npc.inFrustum && dist <= 78;
       root.visible = showDetailed;
       if (!showDetailed) return;
 
       root.position.set(npc.x, npc.y, npc.z);
       root.rotation.set(0, npc.yaw, 0);
+      root.updateMatrixWorld(true);
 
-      if (npc.hitFlash > 0) {
-        mats.tunic.emissive.setHex(0xff3322);
-        mats.tunic.emissiveIntensity = npc.hitFlash * 3.5;
-      } else if (mats.tunic.emissiveIntensity > 0) {
-        mats.tunic.emissiveIntensity = 0;
-      }
-
+      let clipKey = 'idle';
+      let timeScale = 1.0;
       if (npc.state === 'SIT' || npc.state === 'REST_HOME') {
-        poseState.mode = 'SIT';
+        clipKey = 'sit';
       } else if (npc.state === 'TALK') {
-        poseState.mode = 'TALK';
+        clipKey = 'talk';
       } else if (npc.speed > 0.25) {
-        poseState.mode = 'WALK';
-      } else {
-        poseState.mode = 'IDLE';
+        clipKey = 'walk';
+        timeScale = THREE.MathUtils.clamp(npc.speed / 1.85, 0.75, 1.35);
       }
-      poseState.walkPhase = npc.walkPhase;
-      poseState.time = t;
 
-      applyHumanoidPose(
-        {
-          body: bodyRef.current,
-          torso: torsoRef.current,
-          head: headRef.current,
-          armL: armLRef.current,
-          forearmL: forearmLRef.current,
-          armR: armRRef.current,
-          forearmR: forearmRRef.current,
-          legL: legLRef.current,
-          shinL: shinLRef.current,
-          legR: legRRef.current,
-          shinR: shinRRef.current,
-        },
-        dt,
-        poseState
-      );
+      updateNPCCharacterRig(rigRef.current, dt, clipKey, timeScale, npc.hitFlash);
 
       if (labelRef.current) {
         labelRef.current.visible = dist < 24;
@@ -111,62 +68,17 @@ export default function Villager({ npc }) {
     return () => {
       npc.updateVisual = null;
     };
-  }, [npc, mats, poseState]);
+  }, [npc]);
 
   return (
     <group ref={rootRef} visible={false}>
-      <group ref={bodyRef}>
-        {/* Pelvis */}
-        <mesh position={[0, 0.82, 0]} scale={[1.1, 0.72, 0.8]} geometry={assets.pelvisGeo} material={mats.pants} castShadow />
-
-        {/* Torso */}
-        <group ref={torsoRef} position={[0, 0.88, 0]}>
-          <mesh position={[0, 0.24, 0]} scale={[1.12, 1, 0.78]} geometry={assets.torsoGeo} material={mats.tunic} castShadow />
-          <mesh position={[-0.19, 0.42, 0]} geometry={assets.shoulderGeo} material={mats.tunic} />
-          <mesh position={[0.19, 0.42, 0]} geometry={assets.shoulderGeo} material={mats.tunic} />
-          <mesh position={[0, 0.5, 0]} geometry={assets.neckGeo} material={mats.skin} />
-
-          {/* Head */}
-          <group ref={headRef} position={[0, 0.65, 0]}>
-            <mesh scale={[0.92, 1.05, 0.96]} geometry={assets.headGeo} material={mats.skin} castShadow />
-            <mesh position={[0, 0.035, 0.015]} geometry={assets.hairCapGeo} material={mats.hair} />
-          </group>
-
-          {/* Left Arm */}
-          <group ref={armLRef} position={[-0.21, 0.41, 0]}>
-            <mesh position={[0, -0.12, 0]} geometry={assets.limbUpperGeo} material={mats.tunic} castShadow />
-            <group ref={forearmLRef} position={[0, -0.24, 0]}>
-              <mesh position={[0, -0.11, 0]} geometry={assets.limbLowerGeo} material={mats.skin} />
-            </group>
-          </group>
-
-          {/* Right Arm */}
-          <group ref={armRRef} position={[0.21, 0.41, 0]}>
-            <mesh position={[0, -0.12, 0]} geometry={assets.limbUpperGeo} material={mats.tunic} castShadow />
-            <group ref={forearmRRef} position={[0, -0.24, 0]}>
-              <mesh position={[0, -0.11, 0]} geometry={assets.limbLowerGeo} material={mats.skin} />
-            </group>
-          </group>
-        </group>
-
-        {/* Left Leg */}
-        <group ref={legLRef} position={[-0.095, 0.8, 0]}>
-          <mesh position={[0, -0.18, 0]} geometry={assets.legUpperGeo} material={mats.pants} castShadow />
-          <group ref={shinLRef} position={[0, -0.37, 0]}>
-            <mesh position={[0, -0.17, 0]} geometry={assets.legLowerGeo} material={mats.pants} />
-            <mesh position={[0, -0.36, -0.025]} geometry={assets.bootGeo} material={assets.mats.boots} />
-          </group>
-        </group>
-
-        {/* Right Leg */}
-        <group ref={legRRef} position={[0.095, 0.8, 0]}>
-          <mesh position={[0, -0.18, 0]} geometry={assets.legUpperGeo} material={mats.pants} castShadow />
-          <group ref={shinRRef} position={[0, -0.37, 0]}>
-            <mesh position={[0, -0.17, 0]} geometry={assets.legLowerGeo} material={mats.pants} />
-            <mesh position={[0, -0.36, -0.025]} geometry={assets.bootGeo} material={assets.mats.boots} />
-          </group>
-        </group>
-      </group>
+      <GLBNPCCharacter
+        fallbackUrl={MODEL_PATHS.MICHELLE_FALLBACK}
+        tintColor={mats.tintColor}
+        tintStrength={0.22}
+        targetHeight={1.68}
+        rigRef={rigRef}
+      />
 
       {/* Nameplate Billboard */}
       <sprite ref={labelRef} position={[0, 2.08, 0]} scale={[1.45, 0.45, 1]}>

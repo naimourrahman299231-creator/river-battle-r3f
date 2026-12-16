@@ -32,7 +32,6 @@ import {
   updateMerchantAI,
   updateVillagerAI,
 } from '../../hooks/useNPCAI.js';
-import { getSharedNPCAssets } from './npcVisuals.js';
 import Villager from './Villager.jsx';
 import Guard from './Guard.jsx';
 import Merchant from './Merchant.jsx';
@@ -374,9 +373,6 @@ export default function NPCManager({ simRef, damagePlayer, syncHud, notify }) {
   const { camera } = useThree();
   const arrowGroupRef = useRef();
   const lootGroupRef = useRef();
-  const lodInstRef = useRef();
-
-  const assets = useMemo(() => getSharedNPCAssets(), []);
 
   // Stable list of NPC state objects
   const npcs = useMemo(() => buildInitialNPCs(), []);
@@ -440,17 +436,12 @@ export default function NPCManager({ simRef, damagePlayer, syncHud, notify }) {
     return arr;
   }, []);
 
-  // Pre-allocated scratch math objects (zero allocations inside useFrame)
+    // Pre-allocated scratch math objects (zero allocations inside useFrame)
   const scratch = useMemo(() => ({
     frustum: new THREE.Frustum(),
     projMat: new THREE.Matrix4(),
     sphere: new THREE.Sphere(),
     steer: { x: 0, z: 0 },
-    dummy: new THREE.Object3D(),
-    colVillager: new THREE.Color(0x22c55e),
-    colGuard: new THREE.Color(0x3b82f6),
-    colMerchant: new THREE.Color(0xfacc15),
-    colHunter: new THREE.Color(0xef4444),
     lookTarget: new THREE.Vector3(),
   }), []);
 
@@ -644,9 +635,6 @@ export default function NPCManager({ simRef, damagePlayer, syncHud, notify }) {
     scratch.projMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     scratch.frustum.setFromProjectionMatrix(scratch.projMat);
 
-    const lodMesh = lodInstRef.current;
-    let lodWriteIdx = 0;
-
     for (let i = 0; i < npcs.length; i++) {
       const npc = npcs[i];
       if (npc.hitFlash > 0) npc.hitFlash = Math.max(0, npc.hitFlash - dt);
@@ -666,35 +654,10 @@ export default function NPCManager({ simRef, damagePlayer, syncHud, notify }) {
         }
       }
 
-      // Update LOD 0 articulated mesh
+      // Update GLB animated NPC visual
       if (npc.updateVisual) {
         npc.updateVisual(dt, t, nightFactor, dist);
       }
-
-      // Update LOD 1 instanced proxy mesh (single draw call for distant NPCs!)
-      if (lodMesh && npc.alive && !npc.dormant && npc.lod === 1 && npc.inFrustum && lodWriteIdx < 64) {
-        scratch.dummy.position.set(npc.x, npc.y, npc.z);
-        scratch.dummy.rotation.set(0, npc.yaw, 0);
-        scratch.dummy.scale.set(1, 1, 1);
-        scratch.dummy.updateMatrix();
-        lodMesh.setMatrixAt(lodWriteIdx, scratch.dummy.matrix);
-        const col =
-          npc.role === 'villager'
-            ? scratch.colVillager
-            : npc.role === 'guard'
-              ? scratch.colGuard
-              : npc.role === 'merchant'
-                ? scratch.colMerchant
-                : scratch.colHunter;
-        lodMesh.setColorAt(lodWriteIdx, col);
-        lodWriteIdx++;
-      }
-    }
-
-    if (lodMesh) {
-      lodMesh.count = lodWriteIdx;
-      lodMesh.instanceMatrix.needsUpdate = true;
-      if (lodMesh.instanceColor) lodMesh.instanceColor.needsUpdate = true;
     }
 
     // Update Pooled Hunter Arrows
@@ -782,15 +745,7 @@ export default function NPCManager({ simRef, damagePlayer, syncHud, notify }) {
     <group>
       <SettlementLandmarks nightRef={nightRef} />
 
-      {/* Instanced LOD 1 Proxy Mesh for distant NPCs */}
-      <instancedMesh
-        ref={lodInstRef}
-        args={[assets.lodBodyGeo, assets.mats.lodMat, 64]}
-        frustumCulled={false}
-        castShadow
-      />
-
-      {/* Articulated LOD 0 Pooled NPCs */}
+      {/* Animated GLB NPCs */}
       {npcs.map((npc) => {
         if (npc.role === 'villager') return <Villager key={npc.id} npc={npc} />;
         if (npc.role === 'guard') return <Guard key={npc.id} npc={npc} />;

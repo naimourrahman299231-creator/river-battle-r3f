@@ -1,100 +1,77 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import {
-  applyHumanoidPose,
-  getNameplateTexture,
-  getSharedNPCAssets,
-} from './npcVisuals.js';
+import { getNameplateTexture, getSharedNPCPropAssets } from './npcVisuals.js';
+import GLBNPCCharacter, { syncNPCLocalBoneSocket, updateNPCCharacterRig } from './GLBNPCCharacter.jsx';
+import { MODEL_PATHS } from '../../utils/characterAnimationKit.js';
 
 export default function Hunter({ npc }) {
   const rootRef = useRef();
-  const bodyRef = useRef();
-  const torsoRef = useRef();
-  const headRef = useRef();
-  const armLRef = useRef();
-  const forearmLRef = useRef();
-  const armRRef = useRef();
-  const forearmRRef = useRef();
-  const legLRef = useRef();
-  const shinLRef = useRef();
-  const legRRef = useRef();
-  const shinRRef = useRef();
+  const rigRef = useRef(null);
+  const handLSocketRef = useRef();
   const labelRef = useRef();
   const hpBarRef = useRef();
   const hpFillRef = useRef();
+  const prevDeadRef = useRef(false);
 
-  const assets = useMemo(() => getSharedNPCAssets(), []);
+  const assets = useMemo(() => getSharedNPCPropAssets(), []);
 
   const mats = useMemo(() => {
     const cloakHex = npc.snow ? 0x475569 : 0x14532d;
     return {
-      skin: new THREE.MeshStandardMaterial({ color: 0xd4a373, roughness: 0.65 }),
-      cloak: new THREE.MeshStandardMaterial({ color: cloakHex, roughness: 0.82 }),
-      mask: new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72 }),
+      cloakHex,
       labelTex: getNameplateTexture(npc.name, 'Hostile Hunter', '#f87171', '🏹'),
     };
   }, [npc.name, npc.snow]);
 
-  const poseState = useMemo(() => ({
-    mode: 'IDLE',
-    walkPhase: 0,
-    time: 0,
-    phaseOffset: Math.random() * 6.28,
-    sprint: false,
-  }), []);
-
   useEffect(() => {
-    npc.updateVisual = (dt, t, _nightFactor, dist) => {
+    npc.updateVisual = (dt, _t, _nightFactor, dist) => {
       const root = rootRef.current;
       if (!root) return;
 
       const showDeath = !npc.alive && npc.deathFadeTimer > 0 && dist < 55;
       const showDetailed =
-        ((npc.alive && !npc.dormant && npc.lod === 0) || showDeath) && npc.inFrustum;
+        ((npc.alive && !npc.dormant && dist <= 78) || showDeath) && npc.inFrustum;
       root.visible = showDetailed;
-      if (!showDetailed) return;
+      if (!showDetailed) {
+        if (npc.alive) prevDeadRef.current = false;
+        return;
+      }
 
       root.position.set(npc.x, npc.y, npc.z);
       root.rotation.set(0, npc.yaw, 0);
+      root.updateMatrixWorld(true);
 
-      if (npc.hitFlash > 0) {
-        mats.cloak.emissive.setHex(0xff3322);
-        mats.cloak.emissiveIntensity = npc.hitFlash * 4.0;
-      } else if (mats.cloak.emissiveIntensity > 0) {
-        mats.cloak.emissiveIntensity = 0;
-      }
+      let clipKey = 'idle';
+      let timeScale = 1.0;
+      let forceRestart = false;
 
       if (!npc.alive) {
-        poseState.mode = 'DEAD';
-      } else if (npc.state === 'AIM_BOW' || npc.bowDrawTimer > 0) {
-        poseState.mode = 'AIM_BOW';
-      } else if (npc.speed > 0.25) {
-        poseState.mode = 'WALK';
-        poseState.sprint = npc.state === 'CHASE';
+        clipKey = 'death';
+        forceRestart = !prevDeadRef.current;
+        prevDeadRef.current = true;
       } else {
-        poseState.mode = 'IDLE';
-        poseState.sprint = false;
+        prevDeadRef.current = false;
+        if (npc.state === 'AIM_BOW' || npc.bowDrawTimer > 0) {
+          clipKey = 'attack_bow';
+        } else if (npc.speed > 0.25) {
+          if (npc.state === 'CHASE' && npc.speed >= 3.4) {
+            clipKey = 'run';
+            timeScale = THREE.MathUtils.clamp(npc.speed / 4.5, 0.85, 1.3);
+          } else {
+            clipKey = 'walk';
+            timeScale = THREE.MathUtils.clamp(npc.speed / 2.1, 0.75, 1.3);
+          }
+        }
       }
-      poseState.walkPhase = npc.walkPhase;
-      poseState.time = t;
 
-      applyHumanoidPose(
-        {
-          body: bodyRef.current,
-          torso: torsoRef.current,
-          head: headRef.current,
-          armL: armLRef.current,
-          forearmL: forearmLRef.current,
-          armR: armRRef.current,
-          forearmR: forearmRRef.current,
-          legL: legLRef.current,
-          shinL: shinLRef.current,
-          legR: legRRef.current,
-          shinR: shinRRef.current,
-        },
-        dt,
-        poseState
-      );
+      const rig = rigRef.current;
+      updateNPCCharacterRig(rig, dt, clipKey, timeScale, npc.hitFlash, forceRestart);
+      if (rig && npc.alive) {
+        syncNPCLocalBoneSocket(handLSocketRef.current, root, rig, 'handL');
+      }
+      if (handLSocketRef.current) {
+        handLSocketRef.current.visible = npc.alive;
+      }
 
       if (labelRef.current) {
         labelRef.current.visible = npc.alive && dist < 30;
@@ -113,63 +90,25 @@ export default function Hunter({ npc }) {
     return () => {
       npc.updateVisual = null;
     };
-  }, [npc, mats, poseState]);
+  }, [npc]);
 
   return (
     <group ref={rootRef} visible={false}>
-      <group ref={bodyRef}>
-        <mesh position={[0, 0.82, 0]} scale={[1.12, 0.72, 0.82]} geometry={assets.pelvisGeo} material={assets.mats.hunterDark} castShadow />
+      <GLBNPCCharacter
+        fallbackUrl={MODEL_PATHS.SOLDIER_FALLBACK}
+        tintColor={mats.cloakHex}
+        tintStrength={0.42}
+        targetHeight={1.78}
+        rigRef={rigRef}
+      />
 
-        <group ref={torsoRef} position={[0, 0.88, 0]}>
-          <mesh position={[0, 0.24, 0]} scale={[1.14, 1, 0.8]} geometry={assets.torsoGeo} material={mats.cloak} castShadow />
-          <mesh position={[-0.19, 0.42, 0]} geometry={assets.shoulderGeo} material={mats.cloak} />
-          <mesh position={[0.19, 0.42, 0]} geometry={assets.shoulderGeo} material={mats.cloak} />
-          <mesh position={[0, 0.5, 0]} geometry={assets.neckGeo} material={mats.skin} />
-
-          {/* Head + Outlaw Hood & Crimson Mask */}
-          <group ref={headRef} position={[0, 0.65, 0]}>
-            <mesh scale={[0.92, 1.04, 0.95]} geometry={assets.headGeo} material={mats.skin} castShadow />
-            <mesh position={[0, 0.1, 0.01]} geometry={assets.hoodGeo} material={mats.cloak} castShadow />
-            <mesh position={[0, -0.04, -0.025]} scale={[0.88, 0.62, 0.92]} geometry={assets.headGeo} material={mats.mask} />
-          </group>
-
-          {/* Left Arm + Hunter Bow */}
-          <group ref={armLRef} position={[-0.21, 0.41, 0]}>
-            <mesh position={[0, -0.12, 0]} geometry={assets.limbUpperGeo} material={mats.cloak} castShadow />
-            <group ref={forearmLRef} position={[0, -0.24, 0]}>
-              <mesh position={[0, -0.11, 0]} geometry={assets.limbLowerGeo} material={assets.mats.hunterDark} />
-              <group position={[0, -0.23, -0.05]} rotation={[0, Math.PI * 0.5, 0]}>
-                <mesh geometry={assets.bowGripGeo} material={assets.mats.wood} castShadow />
-                <mesh position={[-0.05, 0.21, 0]} rotation={[0, 0, 0.25]} geometry={assets.bowLimbGeo} material={assets.mats.wood} />
-                <mesh position={[-0.05, -0.21, 0]} rotation={[0, 0, -0.25]} geometry={assets.bowLimbGeo} material={assets.mats.wood} />
-                <mesh position={[-0.1, 0, 0]} geometry={assets.bowStringGeo} material={assets.mats.string} />
-              </group>
-            </group>
-          </group>
-
-          {/* Right Arm */}
-          <group ref={armRRef} position={[0.21, 0.41, 0]}>
-            <mesh position={[0, -0.12, 0]} geometry={assets.limbUpperGeo} material={mats.cloak} castShadow />
-            <group ref={forearmRRef} position={[0, -0.24, 0]}>
-              <mesh position={[0, -0.11, 0]} geometry={assets.limbLowerGeo} material={assets.mats.hunterDark} />
-            </group>
-          </group>
-        </group>
-
-        {/* Legs */}
-        <group ref={legLRef} position={[-0.095, 0.8, 0]}>
-          <mesh position={[0, -0.18, 0]} geometry={assets.legUpperGeo} material={assets.mats.hunterDark} castShadow />
-          <group ref={shinLRef} position={[0, -0.37, 0]}>
-            <mesh position={[0, -0.17, 0]} geometry={assets.legLowerGeo} material={assets.mats.hunterDark} />
-            <mesh position={[0, -0.36, -0.025]} geometry={assets.bootGeo} material={assets.mats.boots} />
-          </group>
-        </group>
-        <group ref={legRRef} position={[0.095, 0.8, 0]}>
-          <mesh position={[0, -0.18, 0]} geometry={assets.legUpperGeo} material={assets.mats.hunterDark} castShadow />
-          <group ref={shinRRef} position={[0, -0.37, 0]}>
-            <mesh position={[0, -0.17, 0]} geometry={assets.legLowerGeo} material={assets.mats.hunterDark} />
-            <mesh position={[0, -0.36, -0.025]} geometry={assets.bootGeo} material={assets.mats.boots} />
-          </group>
+      {/* Left Hand Socket: Hunter Recurve Bow */}
+      <group ref={handLSocketRef}>
+        <group position={[0, 0, -0.05]} rotation={[Math.PI * 0.5, 0, 0]}>
+          <mesh geometry={assets.bowGripGeo} material={assets.mats.wood} castShadow />
+          <mesh position={[-0.05, 0.21, 0]} rotation={[0, 0, 0.25]} geometry={assets.bowLimbGeo} material={assets.mats.wood} />
+          <mesh position={[-0.05, -0.21, 0]} rotation={[0, 0, -0.25]} geometry={assets.bowLimbGeo} material={assets.mats.wood} />
+          <mesh position={[-0.1, 0, 0]} geometry={assets.bowStringGeo} material={assets.mats.string} />
         </group>
       </group>
 
